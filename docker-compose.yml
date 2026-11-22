@@ -1,0 +1,42 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8080:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      AzureAd__Instance: https://login.microsoftonline.com/
+      AzureAd__TenantId: ${AZUREAD_TENANT_ID:-}
+      AzureAd__ClientId: ${AZUREAD_CLIENT_ID:-}
+      Assistant__PostgreSqlConnectionString: Host=postgres;Port=5432;Database=${POSTGRES_DB:-banking_assistant};Username=${POSTGRES_USER:-assistant_app};Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env};SSL Mode=Disable
+      Assistant__AzureOpenAIEndpoint: ${AZURE_OPENAI_ENDPOINT:-}
+      Assistant__ChatDeployment: ${AZURE_OPENAI_CHAT_DEPLOYMENT:-}
+      Assistant__EmbeddingDeployment: ${AZURE_OPENAI_EMBEDDING_DEPLOYMENT:-}
+      Assistant__SearchEndpoint: ${AZURE_SEARCH_ENDPOINT:-}
+      Assistant__SearchIndex: ${AZURE_SEARCH_INDEX:-}
+      Assistant__SearchContentVectorField: ${AZURE_SEARCH_VECTOR_FIELD:-contentVector}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-banking_assistant}
+      POSTGRES_USER: ${POSTGRES_USER:-assistant_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./database/schema.pgsql:/docker-entrypoint-initdb.d/001-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres-data:

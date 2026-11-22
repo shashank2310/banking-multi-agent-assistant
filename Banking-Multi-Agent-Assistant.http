@@ -1,0 +1,28 @@
+@Banking_Multi_Agent_Assistant_HostAddress = https://localhost:7046
+@AccessToken = paste-a-development-Entra-access-token-here
+
+GET {{Banking_Multi_Agent_Assistant_HostAddress}}/health/live
+Accept: application/json
+
+### Ask a policy question (requires Assistant.User role)
+POST {{Banking_Multi_Agent_Assistant_HostAddress}}/api/assistant/queries
+Authorization: Bearer {{AccessToken}}
+Content-Type: application/json
+
+{
+  "question": "What approvals and evidence are required for a sanctions-screening override?"
+}
+
+### List pending answers for review (requires Assistant.Reviewer role)
+GET {{Banking_Multi_Agent_Assistant_HostAddress}}/api/assistant/reviews
+Authorization: Bearer {{AccessToken}}
+Accept: application/json
+
+### Approve/reject a pending query (four-eyes; reviewer must differ from submitter)
+POST {{Banking_Multi_Agent_Assistant_HostAddress}}/api/assistant/queries/00000000-0000-0000-0000-000000000000/review
+Authorization: Bearer {{AccessToken}}
+Content-Type: application/json
+
+{
+  "approve": false
+}

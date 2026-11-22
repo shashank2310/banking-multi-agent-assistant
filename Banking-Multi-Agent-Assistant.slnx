@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Banking-Multi-Agent-Assistant.csproj" />
+  <Project Path="Banking-Multi-Agent-Assistant.Tests/Banking-Multi-Agent-Assistant.Tests.csproj" />
+</Solution>

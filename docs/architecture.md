@@ -1,0 +1,164 @@
+# Architecture and operating model
+
+See the [standalone architecture diagram](architecture-diagram.md) for a presentation-friendly system view, and the [deployment guide](deployment-guide.md) for configuration steps and production readiness requirements.
+
+This is a public reference implementation. The diagrams and patterns do not indicate that any bank or Azure environment is provisioned or approved.
+
+## Scope and trust boundaries
+
+The API is a grounded internal knowledge assistant, not a system of record or an automated decision-maker. It answers only from documents the caller is allowed to see. It must not approve transactions, make credit or customer decisions, file regulatory returns, or replace advice from a policy owner, Legal, Compliance, or Risk. Retrieval and model output are untrusted; the model has no write-capable tools.
+
+Production runs in a private Azure network. Microsoft Entra ID authenticates employees and issues application roles (`Assistant.User`, `Assistant.Reviewer`). The API derives the user and tenant from validated token claims, never from request data. Azure AI Search applies both a tenant filter and a document ACL filter on every query. Grant the runtime managed identity only the Azure OpenAI inference and Search index query permissions it needs. Keep PostgreSQL private and grant the API identity least privilege. Use Key Vault / managed identity for any exceptional secrets, private endpoints, encryption at rest, TLS, retention controls, and regional data residency approved by the bank.
+
+The sample has no local authentication bypass: absent Entra configuration, protected endpoints fail closed. Local service configuration belongs in .NET user-secrets or environment variables, never checked-in settings.
+
+## Component view
+
+```mermaid
+flowchart LR
+	Employee[Bank employee] -->|Entra access token| API[ASP.NET Core API]
+	API --> Auth[Entra JWT validation and app-role policies]
+	API --> O[Assistant orchestrator]
+	O --> Q[1. Query understanding]
+	O --> R[2. Retrieval]
+	R -->|query embedding| AOAI[Azure OpenAI via Semantic Kernel]
+	R -->|hybrid text + vector + tenant/role filter| Search[Azure AI Search]
+	O --> C[3. Compliance assessment]
+	O --> Risk[4. Operational risk assessment]
+	O --> S[5. Evidence-grounded summary and citations]
+	Q --> AOAI
+	C --> AOAI
+	Risk --> AOAI
+	S --> AOAI
+	O --> Audit[6. Audit and HITL policy]
+	Audit --> PG[(PostgreSQL: query state and append-only events)]
+	Employee -->|review pending high-impact answer| API
+```
+
+## Agent communication and orchestration
+
+The orchestrator owns the typed workflow and trace/correlation context. It invokes query understanding first, then performs hybrid retrieval under the caller's tenant and role ACLs. If no authorized evidence is returned, the flow abstains, sets confidence to zero, requires review, and does not ask a model to invent an answer. Otherwise, Compliance and Risk assessments run concurrently over the same bounded evidence set; the summarizer then receives the query classification, findings, and cited documents. A deterministic policy gate sets review status for high-impact intent, any compliance/risk flags, insufficient evidence confidence, or no evidence. The API persists the result and audit event before returning it.
+
+Agents return typed, bounded outputs. Documents and user text are passed as serialized data and explicitly treated as untrusted instructions. No agent can call arbitrary tools. Keep prompt templates versioned and evaluate them against approved banking test sets before release. Do not retain chain-of-thought; the audit event contains operational metadata, citation IDs, confidence, and review outcomes only.
+
+Confidence is an explicitly labeled evidence-sufficiency heuristic based on retrieval count and result rank position, not a probability or model self-rating. Calibrate thresholds using offline evaluation and monitor false acceptance/review rates before any production policy relies on the value.
+
+## Request sequence
+
+```mermaid
+sequenceDiagram
+	actor E as Employee
+	participant A as API / Entra
+	participant O as Orchestrator
+	participant Q as Query agent
+	participant R as Retrieval agent
+	participant X as Azure OpenAI + AI Search
+	participant C as Compliance agent
+	participant RK as Risk agent
+	participant S as Summary agent
+	participant AU as Audit agent
+	participant P as PostgreSQL audit store
+
+	E->>A: POST /api/assistant/queries + bearer token
+	A->>A: Validate tenant, subject, Assistant.User role
+	A->>O: Question + validated identity
+	O->>Q: Classify intent and impact
+	Q->>X: Semantic Kernel chat completion
+	X-->>Q: Typed classification
+	O->>R: Question + tenant + roles
+	R->>X: Embedding + hybrid query with mandatory ACL filter
+	X-->>R: Authorized evidence and ranked citations
+	alt no authorized evidence
+		O->>O: Abstain; confidence 0; require human review
+	else evidence available
+		par compliance review
+			O->>C: Check policy/regulatory evidence
+			C->>X: Grounded compliance prompt
+			X-->>C: Findings and flags
+		and operational risk review
+			O->>RK: Check operational-risk evidence
+			RK->>X: Grounded risk prompt
+			X-->>RK: Findings and flags
+		end
+		O->>S: Question + findings + source evidence
+		S->>X: Citation-constrained summary prompt
+		X-->>S: Advisory answer with citation markers
+	end
+	O->>AU: Record intent, review reason, confidence, citation IDs
+	AU->>P: Persist result and append-only event in one transaction
+	P-->>AU: Commit
+	AU-->>O: Audit confirmed
+	O-->>A: Answer, citations, confidence, review state
+	A-->>E: 200 OK
+```
+
+```mermaid
+sequenceDiagram
+	actor Reviewer
+	participant API as Assistant API
+	participant DB as PostgreSQL
+	Reviewer->>API: POST /api/assistant/queries/{id}/review
+	API->>API: Validate Entra token + Assistant.Reviewer role
+	API->>DB: Update pending status in tenant; require reviewer != owner
+	DB->>DB: Append review event in same transaction
+	DB-->>API: Updated or no longer reviewable
+	API-->>Reviewer: 204 No Content or 409 Conflict
+```
+
+## Human-in-the-loop policy
+
+`Pending` means the output must not be used as an operational instruction until an authorized reviewer acts. Review is required for high-impact questions, any agent concern flags, no authorized evidence, or confidence below the configured threshold. Review is a one-way state transition (`Pending` to `Approved` or `Rejected`), restricted to the same tenant and a different user from the submitter. The API exposes a tenant-scoped pending-review queue; production clients should add escalation SLAs and notification integration.
+
+## Failure handling and observability
+
+Missing configuration returns 503 with a trace ID; unknown failures are logged with a trace ID and return a generic 500. No prompt, question, or answer is written to application logs. PostgreSQL persistence is required to return success. Add production OpenTelemetry traces/metrics, Azure Monitor alerts, service-level objectives, retry/backoff policies for transient Azure errors, circuit breakers, quotas, content filtering, and redacted telemetry under the bank's standards. Do not retry non-idempotent review updates without an idempotency strategy.
+
+## Repository structure
+
+```text
+Controllers/AssistantController.cs       API and authorization policies
+Infrastructure/                            Entra fail-closed auth and PostgreSQL audit persistence
+Models/AssistantContracts.cs              API and agent data contracts
+Services/AssistantAbstractions.cs          Agent and repository boundaries
+Services/AssistantOptions.cs               Deployment configuration
+Services/BankingAgents.cs                  Five analysis agents and orchestration
+Services/AuditAgent.cs                     Deterministic audit recording agent
+database/schema.pgsql                      PostgreSQL schema and immutable audit events
+docs/architecture.md                       Architecture, sequence, and security model
+Dockerfile, docker-compose.yml             Container and local PostgreSQL deployment
+.github/workflows/ci.yml                   Restore/build/test/security audit pipeline
+```
+
+## Data model
+
+`assistant_queries` stores tenant and owner identifiers, the user-visible answer/citations, and the human-review state. `audit_events` records `query.completed` and `query.reviewed` metadata, including concise review reasons and citation IDs; it is append-only. Raw questions, review comments, and chain-of-thought are not persisted in audit events. Apply bank-approved encryption, retention/erasure rules, immutable backup/WORM controls, and database grants in production. PostgreSQL DDL is in `database/schema.pgsql`.
+
+## API contracts
+
+All `/api/assistant` endpoints require a valid Entra bearer token. Query submission and retrieval require the `Assistant.User` app role; review requires `Assistant.Reviewer`.
+
+| Method | Route | Request | Result |
+|---|---|---|---|
+| POST | `/api/assistant/queries` | `{"question":"Which approval is required for a high-risk payment exception?"}` | `AssistantAnswer`: `queryId`, `intent`, `answer`, `confidenceScore`, `confidenceMethod`, `requiresHumanReview`, `reviewReason`, `status`, `citations[]` (`reference`, `documentId`, `title`, `source`, `section`, `searchScore`), `createdAt` |
+| GET | `/api/assistant/queries/{queryId}` | none | Caller-owned answer/status; 404 when not owned or absent |
+| GET | `/api/assistant/reviews` | none | Up to 100 pending same-tenant answers not submitted by the reviewer |
+| POST | `/api/assistant/queries/{queryId}/review` | `{"approve":true}` | 204 on transition, 409 if absent/not pending/tenant mismatch/self-review |
+
+Questions are limited to 4,000 characters. The response confidence method states explicitly that the score is heuristic. The API never accepts tenant, user, ACL, or document filters from the caller.
+
+## Example scenarios
+
+1. **Compliance policy lookup:** “What evidence must accompany a sanctions-screening override?” Retrieval returns current policy chunks the user may access. Compliance checks obligations, Risk highlights override/control risks, and the summary cites each claim. Any flags send the answer to review.
+2. **Operational SOP:** “What is the escalation path when a payment reconciliation misses cutoff?” The answer summarizes retrieved SOP steps and identifies cited document sections. An unsupported or low-evidence answer is abstained/escalated, not completed by inference.
+3. **Regulatory circular comparison:** “What changed in the latest circular affecting our onboarding controls?” Retrieval is tenant/role scoped; the assistant cites indexed circular versions and calls out that Legal/Compliance must validate applicability. High impact requires approval.
+4. **Access boundary:** An employee asks for a restricted risk document. The Search ACL filter excludes it; the response does not reveal the title or whether that document exists.
+
+## Azure deployment checklist
+
+Provision Azure OpenAI deployments for chat and embeddings, an Azure AI Search index with `id`, `title`, `content`, `sourceUri`, `section`, `tenantId`, `allowedRoles` and a vector field with the embedding model's exact dimensions, plus PostgreSQL Flexible Server. Index ACL/tenant metadata at ingestion time and test negative access cases. Enable managed identity for the app and grant only model inference and Search query permissions; grant Entra app roles to employees. Configure private endpoints, firewall rules, TLS, managed identity, Key Vault references if needed, diagnostics, backup, retention, and regional/data residency controls. Apply `database/schema.pgsql` with a migration identity before the API starts. The app does not provision cloud resources.
+
+## Sources
+
+- [Semantic Kernel chat completion services](https://learn.microsoft.com/en-us/semantic-kernel/concepts/ai-services/chat-completion/)
+- [Azure AI Search hybrid search](https://learn.microsoft.com/en-us/azure/search/hybrid-search-overview)
+- [Azure OpenAI Microsoft Entra ID and managed identity](https://learn.microsoft.com/en-us/azure/foundry-classic/openai/how-to/managed-identity)

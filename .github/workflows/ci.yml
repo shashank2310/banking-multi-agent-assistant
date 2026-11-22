@@ -1,0 +1,29 @@
+name: banking-assistant-ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Restore
+        run: dotnet restore Banking-Multi-Agent-Assistant.slnx
+      - name: Build
+        run: dotnet build Banking-Multi-Agent-Assistant.slnx --configuration Release --no-restore
+      - name: Test
+        run: dotnet test Banking-Multi-Agent-Assistant.slnx --configuration Release --no-build
+      - name: Audit vulnerable dependencies
+        run: dotnet list Banking-Multi-Agent-Assistant.csproj package --vulnerable --include-transitive
+      - name: Build container
+        run: docker build --tag banking-assistant:${{ github.sha }} .
