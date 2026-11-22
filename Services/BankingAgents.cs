@@ -1,14 +1,12 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Azure;
-using Azure.AI.OpenAI;
 using Azure.Identity;
 using Azure.Search.Documents;
 using Azure.Search.Documents.Models;
 using Banking_Multi_Agent_Assistant.Models;
 using Microsoft.Extensions.Options;
 using Microsoft.SemanticKernel;
-using OpenAI.Embeddings;
 
 namespace Banking_Multi_Agent_Assistant.Services;
 
@@ -35,7 +33,9 @@ public sealed class QueryUnderstandingAgent(Kernel kernel) : IQueryUnderstanding
     }
 }
 
-public sealed class RetrievalAgent(IOptions<AssistantOptions> options) : IRetrievalAgent
+public sealed class RetrievalAgent(
+    IOptions<AssistantOptions> options,
+    IQueryEmbeddingService embeddingService) : IRetrievalAgent
 {
     public async Task<IReadOnlyList<RetrievedDocument>> RetrieveAsync(
         string query,
@@ -50,10 +50,6 @@ public sealed class RetrievalAgent(IOptions<AssistantOptions> options) : IRetrie
             throw new DependencyNotConfiguredException("Azure AI Search endpoint, index, and vector field");
         }
 
-        if (string.IsNullOrWhiteSpace(settings.EmbeddingDeployment))
-        {
-            throw new DependencyNotConfiguredException("Azure OpenAI embedding deployment");
-        }
         var roleList = roles.Where(role => !string.IsNullOrWhiteSpace(role) && !role.Contains('|'))
             .Distinct(StringComparer.Ordinal).ToArray();
         if (roleList.Length == 0)
@@ -65,10 +61,8 @@ public sealed class RetrievalAgent(IOptions<AssistantOptions> options) : IRetrie
         var roleFilter = EscapeOData(string.Join('|', roleList));
         var credential = new DefaultAzureCredential();
         var searchClient = new SearchClient(endpoint, settings.SearchIndex, credential);
-        var embeddingClient = new AzureOpenAIClient(new Uri(settings.AzureOpenAIEndpoint), credential)
-            .GetEmbeddingClient(settings.EmbeddingDeployment);
-        var embedding = await embeddingClient.GenerateEmbeddingAsync(query, cancellationToken: cancellationToken);
-        var vectorQuery = new VectorizedQuery(embedding.Value.ToFloats())
+        var embedding = await embeddingService.GenerateAsync(query, cancellationToken);
+        var vectorQuery = new VectorizedQuery(embedding)
         {
             KNearestNeighborsCount = settings.RetrievalTopK
         };
@@ -231,6 +225,9 @@ public sealed class AssistantOrchestrator(
             requiresReview ? "Pending" : "NotRequired",
             documents.Select((document, index) => new Citation(
                 $"C{index + 1}", document.Id, document.Title, document.Source, document.Section, document.SearchScore)).ToArray(),
+            analysis.Topics,
+            compliance,
+            risk,
             createdAt);
 
         await auditAgent.RecordCompletionAsync(identity, result, cancellationToken);

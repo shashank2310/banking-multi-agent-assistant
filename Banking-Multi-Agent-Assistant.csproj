@@ -23,6 +23,7 @@
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.15" />
     <PackageReference Include="Microsoft.Identity.Web" Version="4.18.0" />
     <PackageReference Include="Microsoft.SemanticKernel.Connectors.AzureOpenAI" Version="1.82.0" />
+    <PackageReference Include="Microsoft.SemanticKernel.Connectors.OpenAI" Version="1.82.0" />
     <PackageReference Include="Npgsql" Version="11.0.0" />
   </ItemGroup>
 

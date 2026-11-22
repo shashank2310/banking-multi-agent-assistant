@@ -11,6 +11,10 @@ services:
       AzureAd__TenantId: ${AZUREAD_TENANT_ID:-}
       AzureAd__ClientId: ${AZUREAD_CLIENT_ID:-}
       Assistant__PostgreSqlConnectionString: Host=postgres;Port=5432;Database=${POSTGRES_DB:-banking_assistant};Username=${POSTGRES_USER:-assistant_app};Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env};SSL Mode=Disable
+      Assistant__AiProvider: ${AI_PROVIDER:-Ollama}
+      Assistant__OllamaEndpoint: ${OLLAMA_ENDPOINT:-http://ollama:11434}
+      Assistant__OllamaChatModel: ${OLLAMA_CHAT_MODEL:-qwen3:1.7b}
+      Assistant__OllamaEmbeddingModel: ${OLLAMA_EMBEDDING_MODEL:-nomic-embed-text}
       Assistant__AzureOpenAIEndpoint: ${AZURE_OPENAI_ENDPOINT:-}
       Assistant__ChatDeployment: ${AZURE_OPENAI_CHAT_DEPLOYMENT:-}
       Assistant__EmbeddingDeployment: ${AZURE_OPENAI_EMBEDDING_DEPLOYMENT:-}
@@ -20,6 +24,15 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      ollama:
+        condition: service_started
+
+  ollama:
+    image: ollama/ollama:latest
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama-data:/root/.ollama
 
   postgres:
     image: postgres:17-alpine
@@ -28,7 +41,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-assistant_app}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     ports:
-      - "5432:5432"
+      - "55432:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./database/schema.pgsql:/docker-entrypoint-initdb.d/001-schema.sql:ro
@@ -40,3 +53,4 @@ services:
 
 volumes:
   postgres-data:
+  ollama-data:

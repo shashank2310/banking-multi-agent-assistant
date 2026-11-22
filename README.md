@@ -1,6 +1,6 @@
 # Banking Multi-Agent Knowledge Assistant
 
-**Public reference implementation — not production-ready or approved for use with real banking/customer data.** This .NET 10 Web API demonstrates Semantic Kernel with Azure OpenAI, Azure AI Search hybrid retrieval, PostgreSQL audit/review state, and Microsoft Entra ID application roles. It is advisory only and must not make or execute banking decisions.
+**Public reference implementation — not production-ready or approved for use with real banking/customer data.** This .NET 10 application demonstrates a same-origin dashboard and API using Semantic Kernel with local Ollama by default (or Azure OpenAI by configuration), Azure AI Search hybrid retrieval, PostgreSQL audit/review state, and Microsoft Entra ID app roles. It is advisory only and must not make or execute banking decisions.
 
 Do not commit credentials, internal documents, customer/employee data, private endpoints, or production configuration. Read [SECURITY.md](SECURITY.md), [CONTRIBUTING.md](CONTRIBUTING.md), and the [deployment guide](docs/deployment-guide.md) before using or contributing. This repository currently has no `LICENSE`; public visibility does not grant permission to reuse or redistribute it. The maintainer must choose and add a license before open-source reuse is intended.
 
@@ -25,9 +25,9 @@ Compliance and Risk assessments run concurrently. No authorized evidence means a
 
 ## Requirements
 
-- .NET 10 SDK
+- .NET 10 SDK and Node.js 22+ (to build the pinned MSAL browser bundle)
 - Docker Desktop / Docker Engine for local PostgreSQL
-- Azure OpenAI chat and embedding deployments, Azure AI Search service/index, and an Entra app registration with `Assistant.User` and `Assistant.Reviewer` app roles
+- Ollama for local chat and embeddings (default), or Azure OpenAI when selected; Azure AI Search service/index; Entra app registration and roles for shared/deployed use (local Development can use the explicit synthetic identity)
 - Azure PostgreSQL or local PostgreSQL
 - A developer identity (`az login`) or managed identity granted least-privilege model inference and Search query roles
 
@@ -47,17 +47,19 @@ Model deployment names are configuration values: select deployments approved by 
 3. Set local configuration using user-secrets or environment variables; never place credentials in `appsettings*.json`:
 
    ```powershell
-   dotnet user-secrets set "AzureAd:TenantId" "<tenant-id>"
-   dotnet user-secrets set "AzureAd:ClientId" "<api-application-client-id>"
-   dotnet user-secrets set "Assistant:AzureOpenAIEndpoint" "https://<resource>.openai.azure.com/"
-   dotnet user-secrets set "Assistant:ChatDeployment" "<approved-chat-deployment>"
-   dotnet user-secrets set "Assistant:EmbeddingDeployment" "<approved-embedding-deployment>"
+   # Local-only bypass. Do not use this setting outside Development.
+   dotnet user-secrets set "Authentication:EnableDevelopmentAuthentication" "true"
+   dotnet user-secrets set "Assistant:AiProvider" "Ollama"
+   dotnet user-secrets set "Assistant:OllamaEndpoint" "http://localhost:11434"
+   dotnet user-secrets set "Assistant:OllamaChatModel" "qwen3:1.7b"
+   dotnet user-secrets set "Assistant:OllamaEmbeddingModel" "nomic-embed-text"
    dotnet user-secrets set "Assistant:SearchEndpoint" "https://<search-service>.search.windows.net"
    dotnet user-secrets set "Assistant:SearchIndex" "<index-name>"
-   dotnet user-secrets set "Assistant:PostgreSqlConnectionString" "Host=localhost;Port=5432;Database=banking_assistant;Username=<user>;Password=<secret>"
+   dotnet user-secrets set "Assistant:PostgreSqlConnectionString" "Host=127.0.0.1;Port=55432;Database=banking_assistant;Username=<user>;Password=<secret>"
    dotnet run
    ```
-4. Call the routes in `Banking-Multi-Agent-Assistant.http` with a token containing the required app role. The API fails closed when Entra is not configured. Missing AI/Search/PostgreSQL configuration returns an explicit 503 rather than simulated success.
+   Before the first `dotnet run`, build the dashboard assets with `npm ci` and `npm run build` (Node.js 22+ is required).
+4. For local-only testing without Entra, use the opt-in Development authentication setting below. It grants a synthetic local identity both app roles and is rejected outside the Development environment. Configure Entra before any shared or deployed use. Missing AI/Search/PostgreSQL configuration returns an explicit 503 rather than simulated success.
 
 To start the sample API and database with Docker Compose, copy `.env.example` to `.env`, supply the database password and Azure settings, then run `docker compose up --build`. The API container must be given a secure workload identity in its actual runtime; do not inject long-lived production credentials into Compose or GitHub Actions.
 
@@ -65,10 +67,13 @@ To start the sample API and database with Docker Compose, copy `.env.example` to
 
 | Setting | Purpose |
 |---|---|
-| `AzureAd:TenantId`, `AzureAd:ClientId` | Entra JWT validation; protected endpoints are fail-closed without them |
-| `Assistant:AzureOpenAIEndpoint` | Azure OpenAI resource endpoint |
-| `Assistant:ChatDeployment` | Configured chat deployment name |
-| `Assistant:EmbeddingDeployment` | Configured embedding deployment used to query vectors |
+| `AzureAd:TenantId`, `AzureAd:ClientId` | Entra API JWT validation; protected endpoints are fail-closed without them |
+| `Authentication:EnableDevelopmentAuthentication` | Opt-in local-only synthetic user when Development mode and Entra is not configured; never enable outside local development |
+| `AzureAd:UiClientId`, `AzureAd:UiApiScope` | Public SPA client ID and delegated API scope; no client secret is used in the browser |
+| `Assistant:AiProvider` | `Ollama` (default) or `AzureOpenAI` |
+| `Assistant:OllamaEndpoint` | Ollama server URL, default `http://localhost:11434` for host-run app |
+| `Assistant:OllamaChatModel`, `Assistant:OllamaEmbeddingModel` | Installed local Ollama model names |
+| `Assistant:AzureOpenAIEndpoint`, `ChatDeployment`, `EmbeddingDeployment` | Retained settings used when `AiProvider` is `AzureOpenAI` |
 | `Assistant:SearchEndpoint`, `Assistant:SearchIndex` | Azure AI Search endpoint and index |
 | `Assistant:SearchContentVectorField` | Search vector field (must match the embedding dimensions) |
 | `Assistant:PostgreSqlConnectionString` | PostgreSQL connection; successful responses require durable audit writes |
@@ -81,15 +86,23 @@ Use managed identity and private networking in Azure. `DefaultAzureCredential` i
 
 Apply [database/schema.pgsql](database/schema.pgsql) using a migration identity. Keep the runtime DB identity least-privileged (including insert-only access to `audit_events`) and configure retention, backups, encryption, and immutable/WORM audit retention according to bank policy. See the architecture guide for the API request/response contract and role checks.
 
+## Dashboard, sign-in, and model connection
+
+The dashboard is served by the .NET application at `/`. MSAL is pinned in `package-lock.json` and bundled locally; the browser calls same-origin API endpoints and receives no AI/Search secrets. Its Content Security Policy permits only same-origin scripts/styles plus the Entra endpoints needed for sign-in. In normal use the API validates Entra access tokens and app roles. For local-only work without Entra, enable the explicit Development-only synthetic identity setting in the setup above; the UI labels this mode clearly. Never use that bypass outside the local Development environment.
+
+Ollama is the default local model provider for both agent chat and query embeddings. Install Ollama and pull the configured models (`qwen3:1.7b` and `nomic-embed-text`), then run the app with `Assistant:AiProvider=Ollama`. Azure OpenAI remains available by setting `Assistant:AiProvider=AzureOpenAI` and configuring its endpoint and deployments; `DefaultAzureCredential` is used with no browser/API key. Azure AI Search is still required for document retrieval, and its vector index dimension must match the selected embedding model (the default Ollama model produces 768 dimensions). Local Development can bypass Entra only with the explicit synthetic identity setting above; shared/deployed use must configure Entra.
+
 ## Build and run
 
 ```powershell
+npm ci
+npm run build
 dotnet restore
 dotnet build --configuration Release
 dotnet test --configuration Release
 ```
 
-Container build:
+Container build (the Dockerfile builds the pinned browser bundle):
 
 ```powershell
 docker build -t banking-assistant:local .

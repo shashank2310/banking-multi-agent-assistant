@@ -17,6 +17,14 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build UI bundle
+        run: npm ci && npm run build
+      - name: Audit UI dependencies
+        run: npm audit
       - name: Restore
         run: dotnet restore Banking-Multi-Agent-Assistant.slnx
       - name: Build

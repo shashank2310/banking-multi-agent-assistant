@@ -24,6 +24,9 @@ public sealed class AssistantOrchestratorTests
         StringAssert.Contains(answer.ReviewReason, "high impact");
         Assert.AreEqual(1, audit.RecordCount);
         Assert.AreEqual(answer.QueryId, audit.Answer?.QueryId);
+        CollectionAssert.AreEqual(new[] { "policy" }, answer.Topics);
+        Assert.AreEqual("No compliance concern found in evidence.", answer.ComplianceAssessment.Summary);
+        Assert.AreEqual("No operational risk found in evidence.", answer.RiskAssessment.Summary);
         Assert.AreEqual("C1", answer.Citations.Single().Reference);
         Assert.AreEqual("doc-1", answer.Citations.Single().DocumentId);
     }
@@ -47,6 +50,9 @@ public sealed class AssistantOrchestratorTests
 
         Assert.AreEqual(0, answer.ConfidenceScore);
         Assert.AreEqual(0, answer.Citations.Count);
+        CollectionAssert.AreEqual(new[] { "policy" }, answer.Topics);
+        CollectionAssert.Contains(answer.ComplianceAssessment.Flags, "insufficient-evidence");
+        CollectionAssert.Contains(answer.RiskAssessment.Flags, "insufficient-evidence");
         Assert.IsTrue(answer.RequiresHumanReview);
         Assert.AreEqual("Pending", answer.Status);
         StringAssert.Contains(answer.Answer, "No authorized source documents");

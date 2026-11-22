@@ -8,9 +8,9 @@ This is a public reference implementation. The diagrams and patterns do not indi
 
 The API is a grounded internal knowledge assistant, not a system of record or an automated decision-maker. It answers only from documents the caller is allowed to see. It must not approve transactions, make credit or customer decisions, file regulatory returns, or replace advice from a policy owner, Legal, Compliance, or Risk. Retrieval and model output are untrusted; the model has no write-capable tools.
 
-Production runs in a private Azure network. Microsoft Entra ID authenticates employees and issues application roles (`Assistant.User`, `Assistant.Reviewer`). The API derives the user and tenant from validated token claims, never from request data. Azure AI Search applies both a tenant filter and a document ACL filter on every query. Grant the runtime managed identity only the Azure OpenAI inference and Search index query permissions it needs. Keep PostgreSQL private and grant the API identity least privilege. Use Key Vault / managed identity for any exceptional secrets, private endpoints, encryption at rest, TLS, retention controls, and regional data residency approved by the bank.
+Production runs in a private Azure network. Microsoft Entra ID authenticates employees and issues application roles (`Assistant.User`, `Assistant.Reviewer`). The API derives the user and tenant from validated token claims, never from request data. Azure AI Search applies both a tenant filter and a document ACL filter on every query. Grant the runtime identity only the Search query permissions and, when Azure OpenAI is selected, model inference permissions it needs. Keep PostgreSQL private and grant the API identity least privilege. Use Key Vault / managed identity for any exceptional secrets, private endpoints, encryption at rest, TLS, retention controls, and regional data residency approved by the bank.
 
-The sample has no local authentication bypass: absent Entra configuration, protected endpoints fail closed. Local service configuration belongs in .NET user-secrets or environment variables, never checked-in settings.
+For workstation development only, an explicit `Authentication:EnableDevelopmentAuthentication` setting enables a clearly labeled synthetic identity when running in the `Development` environment and Entra is not configured. It grants both app roles, is rejected at startup outside `Development`, and must never be enabled in shared or deployed environments. Without Entra or this local-only opt-in, protected endpoints fail closed. Local service configuration belongs in .NET user-secrets or environment variables, never checked-in settings.
 
 ## Component view
 
@@ -21,15 +21,15 @@ flowchart LR
 	API --> O[Assistant orchestrator]
 	O --> Q[1. Query understanding]
 	O --> R[2. Retrieval]
-	R -->|query embedding| AOAI[Azure OpenAI via Semantic Kernel]
+	R -->|query embedding| Model[Configured model provider: local Ollama or Azure OpenAI]
 	R -->|hybrid text + vector + tenant/role filter| Search[Azure AI Search]
 	O --> C[3. Compliance assessment]
 	O --> Risk[4. Operational risk assessment]
 	O --> S[5. Evidence-grounded summary and citations]
-	Q --> AOAI
-	C --> AOAI
-	Risk --> AOAI
-	S --> AOAI
+	Q --> Model
+	C --> Model
+	Risk --> Model
+	S --> Model
 	O --> Audit[6. Audit and HITL policy]
 	Audit --> PG[(PostgreSQL: query state and append-only events)]
 	Employee -->|review pending high-impact answer| API
@@ -52,7 +52,8 @@ sequenceDiagram
 	participant O as Orchestrator
 	participant Q as Query agent
 	participant R as Retrieval agent
-	participant X as Azure OpenAI + AI Search
+	participant M as Ollama or Azure OpenAI
+	participant X as Azure AI Search
 	participant C as Compliance agent
 	participant RK as Risk agent
 	participant S as Summary agent
@@ -63,26 +64,28 @@ sequenceDiagram
 	A->>A: Validate tenant, subject, Assistant.User role
 	A->>O: Question + validated identity
 	O->>Q: Classify intent and impact
-	Q->>X: Semantic Kernel chat completion
-	X-->>Q: Typed classification
+	Q->>M: Semantic Kernel chat completion
+	M-->>Q: Typed classification
 	O->>R: Question + tenant + roles
-	R->>X: Embedding + hybrid query with mandatory ACL filter
+	R->>M: Generate query embedding
+	M-->>R: Query vector
+	R->>X: Hybrid query with mandatory ACL filter
 	X-->>R: Authorized evidence and ranked citations
 	alt no authorized evidence
 		O->>O: Abstain; confidence 0; require human review
 	else evidence available
 		par compliance review
 			O->>C: Check policy/regulatory evidence
-			C->>X: Grounded compliance prompt
-			X-->>C: Findings and flags
+			C->>M: Grounded compliance prompt
+			M-->>C: Findings and flags
 		and operational risk review
 			O->>RK: Check operational-risk evidence
-			RK->>X: Grounded risk prompt
-			X-->>RK: Findings and flags
+			RK->>M: Grounded risk prompt
+			M-->>RK: Findings and flags
 		end
 		O->>S: Question + findings + source evidence
-		S->>X: Citation-constrained summary prompt
-		X-->>S: Advisory answer with citation markers
+		S->>M: Citation-constrained summary prompt
+		M-->>S: Advisory answer with citation markers
 	end
 	O->>AU: Record intent, review reason, confidence, citation IDs
 	AU->>P: Persist result and append-only event in one transaction
@@ -135,16 +138,16 @@ Dockerfile, docker-compose.yml             Container and local PostgreSQL deploy
 
 ## API contracts
 
-All `/api/assistant` endpoints require a valid Entra bearer token. Query submission and retrieval require the `Assistant.User` app role; review requires `Assistant.Reviewer`.
+Outside local Development mode, all `/api/assistant` endpoints require a valid Entra bearer token. Query submission and retrieval require the `Assistant.User` app role; review requires `Assistant.Reviewer`. In opted-in local Development mode only, a synthetic identity supplies both roles without an Entra token.
 
 | Method | Route | Request | Result |
 |---|---|---|---|
-| POST | `/api/assistant/queries` | `{"question":"Which approval is required for a high-risk payment exception?"}` | `AssistantAnswer`: `queryId`, `intent`, `answer`, `confidenceScore`, `confidenceMethod`, `requiresHumanReview`, `reviewReason`, `status`, `citations[]` (`reference`, `documentId`, `title`, `source`, `section`, `searchScore`), `createdAt` |
+| POST | `/api/assistant/queries` | `{"question":"Which approval is required for a high-risk payment exception?"}` | `AssistantAnswer`: `queryId`, `intent`, `topics[]`, `answer`, `confidenceScore`, `confidenceMethod`, `requiresHumanReview`, `reviewReason`, `status`, `complianceAssessment` and `riskAssessment` (`summary`, `flags[]`), `citations[]` (`reference`, `documentId`, `title`, `source`, `section`, `searchScore`), `createdAt` |
 | GET | `/api/assistant/queries/{queryId}` | none | Caller-owned answer/status; 404 when not owned or absent |
 | GET | `/api/assistant/reviews` | none | Up to 100 pending same-tenant answers not submitted by the reviewer |
 | POST | `/api/assistant/queries/{queryId}/review` | `{"approve":true}` | 204 on transition, 409 if absent/not pending/tenant mismatch/self-review |
 
-Questions are limited to 4,000 characters. The response confidence method states explicitly that the score is heuristic. The API never accepts tenant, user, ACL, or document filters from the caller.
+Questions are limited to 4,000 characters. The response confidence method states explicitly that the score is heuristic. The API never accepts tenant, user, ACL, or document filters from the caller. The public `/ui-config.json` endpoint exposes only the Entra tenant, SPA client ID, and delegated API scope needed by the browser; it never exposes secrets.
 
 ## Example scenarios
 
@@ -155,7 +158,7 @@ Questions are limited to 4,000 characters. The response confidence method states
 
 ## Azure deployment checklist
 
-Provision Azure OpenAI deployments for chat and embeddings, an Azure AI Search index with `id`, `title`, `content`, `sourceUri`, `section`, `tenantId`, `allowedRoles` and a vector field with the embedding model's exact dimensions, plus PostgreSQL Flexible Server. Index ACL/tenant metadata at ingestion time and test negative access cases. Enable managed identity for the app and grant only model inference and Search query permissions; grant Entra app roles to employees. Configure private endpoints, firewall rules, TLS, managed identity, Key Vault references if needed, diagnostics, backup, retention, and regional/data residency controls. Apply `database/schema.pgsql` with a migration identity before the API starts. The app does not provision cloud resources.
+Provision either Azure OpenAI deployments for chat and embeddings or a local Ollama service for development, an Azure AI Search index with `id`, `title`, `content`, `sourceUri`, `section`, `tenantId`, `allowedRoles` and a vector field with the selected embedding model's exact dimensions, plus PostgreSQL Flexible Server. Index ACL/tenant metadata at ingestion time and test negative access cases. Enable managed identity for the app and grant only model inference and Search query permissions; grant Entra app roles to employees. Configure private endpoints, firewall rules, TLS, managed identity, Key Vault references if needed, diagnostics, backup, retention, and regional/data residency controls. Apply `database/schema.pgsql` with a migration identity before the API starts. The app does not provision cloud resources.
 
 ## Sources
 

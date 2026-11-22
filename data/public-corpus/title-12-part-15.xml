@@ -1,0 +1,41 @@
+<?xml version="1.0"?>
+<DIV5 N="15" TYPE="PART" VOLUME="1" hierarchy_metadata="{&amp;quot;path&amp;quot;:&amp;quot;/on/_SUBSTITUTE_DATE_/title-12/part-15&amp;quot;,&amp;quot;citation&amp;quot;:&amp;quot;12 CFR Part 15&amp;quot;}">
+<HEAD>PART 15&#x2014;FINANCIAL DATA TRANSPARENCY
+</HEAD>
+<XREF ID="20261023" REFID="15" AMDINSN="15">Link to an amendment published at 91 FR 67175, Oct. 23, 2026.</XREF>
+<AUTH>
+<HED>Authority:</HED><PSPACE>12 U.S.C. 1, 93a, 1462a, 1463, 1464, 1467a, 5334.
+</PSPACE></AUTH>
+<SOURCE>
+<HED>Source:</HED><PSPACE>91 FR 38268, June 25, 2026, unless otherwise noted.
+</PSPACE></SOURCE>
+<DIV8 N="15.1" TYPE="SECTION" hierarchy_metadata="{&quot;path&quot;:&quot;/on/_SUBSTITUTE_DATE_/title-12/section-15.1&quot;,&quot;citation&quot;:&quot;12 CFR 15.1&quot;}">
+<HEAD>&#xA7; 15.1 Definitions.</HEAD>
+<P><I>Agencies</I> means, collectively, the Office of the Comptroller of the Currency; Board of Governors of the Federal Reserve System; Federal Deposit Insurance Corporation; National Credit Union Administration; Consumer Financial Protection Bureau; Federal Housing Finance Agency; Commodity Futures Trading Commission; Securities and Exchange Commission; and Department of the Treasury; and <I>Agency</I> means any one of the <I>Agencies,</I> individually.</P>
+<P><I>Collection of information</I> means a collection of information as defined in the Paperwork Reduction Act (codified at 44 U.S.C. 3501 <I>et seq.</I>).</P>
+<P><I>Data standard</I> means a standard that specifies rules by which data is described and recorded.</P>
+<P><I>Geospatial Intelligence Standards Working Group</I> means the joint technical working group established in 2005 by the National Geospatial-Intelligence Agency.</P>
+<P><I>International Organization for Standardization</I> or <I>ISO</I> means the independent, non-governmental international organization that develops voluntary, consensus-based, market-relevant, international standards.</P>
+</DIV8>
+
+<DIV8 N="15.2" TYPE="SECTION" hierarchy_metadata="{&quot;path&quot;:&quot;/on/_SUBSTITUTE_DATE_/title-12/section-15.2&quot;,&quot;citation&quot;:&quot;12 CFR 15.2&quot;}">
+<HEAD>&#xA7;15.2 Establishment of standards.</HEAD>
+<P>(a) <I>Data standards.</I> The Agencies establish the following data standards for purposes of section 124(b)(2) of the Financial Stability Act of 2010, 12 U.S.C. 5334(b)(2), as added by section 5811 of the Financial Data Transparency Act of 2022, for collections of information reported to each Agency by financial entities under the jurisdiction of such Agency and the data collected from Agencies on behalf of the Financial Stability Oversight Council.</P>
+<P>(1) <I>Legal entity identifier.</I> The legal entity identifier is established to be ISO 17442&#x2014;Financial Services&#x2014;the Legal Entity Identifier (LEI).</P>
+<P>(2) <I>Other common identifiers and classifiers.</I> The following common identifiers and classifiers are established as data standards, as applicable:</P>
+<P>(i) For identification of swaps and security-based swaps: ISO 4914&#x2014;Financial services&#x2014;Unique product identifier (UPI);</P>
+<P>(ii) For classification of financial instruments that are not swaps or security-based swaps: ISO 10962&#x2014;Securities and related financial instruments&#x2014;Classification of financial instruments (CFI);</P>
+<P>(iii) For identification of dates: date as defined by ISO 8601&#x2014;Date and time&#x2014;Representations for information interchange;</P>
+<P>(iv) For identification of states, possessions, or military &#x201C;states&#x201D; of the United States of America or geographic directionals: U.S. Postal Service Abbreviations as published in appendix B of Publication 28&#x2014;Postal Addressing Standards, Mailing Standards of the United States Postal Service;</P>
+<P>(v) For identification of countries and their subdivisions: the country code with the code for subdivisions, as appropriate, as defined by the Geopolitical Entities, Names, and Codes (GENC) developed by the Country Codes Working Group of the Geospatial Intelligence Standards Working Group; and</P>
+<P>(vi) For identification of currencies: the alphabetic currency code as defined by ISO 4217&#x2014;Currency Codes.</P>
+<P>(3) <I>Data transmission and schema and taxonomy format data standards</I>&#x2014;(i) <I>Data standard.</I> For the reporting of information pursuant to a collection of information to the Agencies and the use of schemas and taxonomies by the Agencies, the Agencies establish the data standard that the data transmission or schema and taxonomy format used have the properties set forth in paragraph (a)(3)(ii) of this section.</P>
+<P>(ii) <I>Properties.</I> To be considered a data transmission or schema and taxonomy format that meets the data standard set forth in paragraph (a)(3)(i) of this section, the data transmission or schema and taxonomy format must, to the extent practicable:</P>
+<P>(A) Render data fully searchable and machine-readable;</P>
+<P>(B) Enable high quality data through schemas, with accompanying metadata documented in machine-readable taxonomy or ontology models, which clearly define the semantic meaning of the data, as defined by the underlying regulatory information collection requirements, as appropriate;</P>
+<P>(C) Ensure that a data element or data asset that exists to satisfy an underlying regulatory information collection requirement be consistently identified as such in associated machine-readable metadata; and</P>
+<P>(D) Be nonproprietary or available under an open license.</P>
+<P>(b) <I>Consideration by the Agencies.</I> The data standards established in paragraph (a) of this section shall be subject to consideration by the Agencies of the applicability, feasibility, practicability, scaling, minimization of disruption to affected persons, and tailoring, as specified in the Financial Data Transparency Act of 2022, and the Agencies therefore may tailor the data standards they adopt, or adopt data standards not established by this section.</P>
+</DIV8>
+
+</DIV5>

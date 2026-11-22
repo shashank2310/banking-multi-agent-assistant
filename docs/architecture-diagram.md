@@ -32,7 +32,7 @@ flowchart TB
 	end
 
 	subgraph AzureBoundary[Azure services; private endpoints recommended]
-		AOAI[Azure OpenAI<br/>chat and embedding deployments]
+		Model[Selected model provider<br/>Ollama locally or Azure OpenAI]
 		Search[Azure AI Search<br/>keyword + vector hybrid query]
 		SearchACL[Tenant and document-role ACL filter<br/>applied on every retrieval]
 	end
@@ -45,12 +45,12 @@ flowchart TB
 	end
 
 	Entra -->|validated identity claims| API
-	Query -->|Semantic Kernel chat| AOAI
-	Retrieval -->|embed query| AOAI
+	Query -->|Semantic Kernel chat| Model
+	Retrieval -->|embed query| Model
 	Retrieval --> SearchACL --> Search
-	Compliance -->|grounded assessment| AOAI
-	Risk -->|grounded assessment| AOAI
-	Summary -->|evidence-bounded prompt| AOAI
+	Compliance -->|grounded assessment| Model
+	Risk -->|grounded assessment| Model
+	Summary -->|evidence-bounded prompt| Model
 	Audit -->|atomic result + audit write| PostgreSQL
 	API -->|POST query / GET owned result| Employee
 	Reviewer -->|pending queue / approve or reject| API
@@ -62,8 +62,8 @@ flowchart TB
 
 ## Data flow
 
-1. Entra validates the caller; the API requires `Assistant.User` or `Assistant.Reviewer` app roles as appropriate. Tenant and user identifiers come from claims, never from request parameters.
-2. Query understanding classifies intent and impact. Retrieval embeds the question and issues one Azure AI Search query containing lexical text and a vector query, with tenant and allowed-role filters.
+1. In shared/deployed environments, Entra validates the caller and the API requires `Assistant.User` or `Assistant.Reviewer` app roles as appropriate. Local Development may opt into the clearly labeled synthetic identity; it is blocked outside Development. Tenant and user identifiers come from validated claims, never request parameters.
+2. Query understanding classifies intent and impact using the configured provider (local Ollama by default, or Azure OpenAI). Retrieval uses the same provider for query embeddings and issues one Azure AI Search query containing lexical text and a vector query, with tenant and allowed-role filters.
 3. Compliance and Risk inspect only retrieved authorized evidence in parallel. The summarizer returns an advisory answer with `[C1]`-style references. The API rejects answers with missing or out-of-range citation markers.
 4. No authorized evidence produces an abstention and mandatory review, without asking the model to answer from general knowledge.
 5. The audit agent stores result state and an append-only metadata event before returning success. A different same-tenant reviewer may approve/reject a pending result.

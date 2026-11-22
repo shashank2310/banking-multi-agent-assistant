@@ -1,0 +1,15 @@
+{
+  "name": "banking-knowledge-assistant-ui",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Pinned browser authentication dependency and static UI bundler.",
+  "scripts": {
+    "build": "esbuild wwwroot/js/app.js --bundle --minify --outfile=wwwroot/js/app.bundle.js"
+  },
+  "dependencies": {
+    "@azure/msal-browser": "5.30.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

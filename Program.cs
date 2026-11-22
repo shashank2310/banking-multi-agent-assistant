@@ -27,10 +27,22 @@ builder.Services.AddRateLimiter(rateLimiter => rateLimiter.AddPolicy("assistant"
 
 var entraTenantId = builder.Configuration["AzureAd:TenantId"];
 var entraClientId = builder.Configuration["AzureAd:ClientId"];
-if (!string.IsNullOrWhiteSpace(entraTenantId) && !string.IsNullOrWhiteSpace(entraClientId))
+var hasEntraConfiguration = !string.IsNullOrWhiteSpace(entraTenantId) && !string.IsNullOrWhiteSpace(entraClientId);
+var enableDevelopmentAuthentication = builder.Configuration.GetValue<bool>("Authentication:EnableDevelopmentAuthentication");
+if (enableDevelopmentAuthentication && !builder.Environment.IsDevelopment())
+{
+    throw new InvalidOperationException("Development authentication can only be enabled when ASPNETCORE_ENVIRONMENT is Development.");
+}
+
+if (hasEntraConfiguration)
 {
     builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         .AddMicrosoftIdentityWebApi(builder.Configuration.GetSection("AzureAd"));
+}
+else if (builder.Environment.IsDevelopment() && enableDevelopmentAuthentication)
+{
+    builder.Services.AddAuthentication("LocalDevelopment")
+        .AddScheme<AuthenticationSchemeOptions, DevelopmentAuthenticationHandler>("LocalDevelopment", _ => { });
 }
 else
 {
@@ -50,11 +62,35 @@ builder.Services.AddAuthorization(authorization =>
 });
 
 var kernelBuilder = Kernel.CreateBuilder();
-if (Uri.TryCreate(assistantOptions.AzureOpenAIEndpoint, UriKind.Absolute, out var openAiEndpoint) &&
-    !string.IsNullOrWhiteSpace(assistantOptions.ChatDeployment))
+switch (assistantOptions.AiProvider.Trim())
 {
-    var credential = new DefaultAzureCredential();
-    kernelBuilder.AddAzureOpenAIChatCompletion(assistantOptions.ChatDeployment, openAiEndpoint.ToString(), credential);
+    case "Ollama":
+        if (!Uri.TryCreate(assistantOptions.OllamaEndpoint, UriKind.Absolute, out var ollamaEndpoint) ||
+            (ollamaEndpoint.Scheme != Uri.UriSchemeHttp && ollamaEndpoint.Scheme != Uri.UriSchemeHttps) ||
+            string.IsNullOrWhiteSpace(assistantOptions.OllamaChatModel))
+        {
+            throw new InvalidOperationException("Configure a valid Assistant:OllamaEndpoint and Assistant:OllamaChatModel.");
+        }
+        kernelBuilder.AddOpenAIChatCompletion(
+            assistantOptions.OllamaChatModel,
+            new Uri(ollamaEndpoint, "v1"),
+            "ollama");
+        builder.Services.AddHttpClient<OllamaQueryEmbeddingService>();
+        builder.Services.AddScoped<IQueryEmbeddingService, OllamaQueryEmbeddingService>();
+        break;
+    case "AzureOpenAI":
+        if (!Uri.TryCreate(assistantOptions.AzureOpenAIEndpoint, UriKind.Absolute, out var openAiEndpoint) ||
+            string.IsNullOrWhiteSpace(assistantOptions.ChatDeployment) ||
+            string.IsNullOrWhiteSpace(assistantOptions.EmbeddingDeployment))
+        {
+            throw new InvalidOperationException("Configure Assistant:AzureOpenAIEndpoint, ChatDeployment, and EmbeddingDeployment when AiProvider is AzureOpenAI.");
+        }
+        var credential = new DefaultAzureCredential();
+        kernelBuilder.AddAzureOpenAIChatCompletion(assistantOptions.ChatDeployment, openAiEndpoint.ToString(), credential);
+        builder.Services.AddScoped<IQueryEmbeddingService, AzureOpenAIQueryEmbeddingService>();
+        break;
+    default:
+        throw new InvalidOperationException("Assistant:AiProvider must be either 'Ollama' or 'AzureOpenAI'.");
 }
 builder.Services.AddSingleton(kernelBuilder.Build());
 
@@ -73,6 +109,14 @@ builder.Services.AddScoped<IAuditAgent, AuditAgent>();
 builder.Services.AddScoped<IAssistantOrchestrator, AssistantOrchestrator>();
 
 var app = builder.Build();
+app.Use(async (context, next) =>
+{
+    context.Response.Headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://login.microsoftonline.com https://*.login.microsoftonline.com; frame-src https://login.microsoftonline.com https://*.login.microsoftonline.com; form-action 'self' https://login.microsoftonline.com https://*.login.microsoftonline.com; base-uri 'self'; object-src 'none'; frame-ancestors 'none'";
+    context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    context.Response.Headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
+    context.Response.Headers["X-Frame-Options"] = "DENY";
+    await next();
+});
 app.UseExceptionHandler(exceptionHandler => exceptionHandler.Run(async context =>
 {
     var exception = context.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error;
@@ -96,9 +140,32 @@ app.UseExceptionHandler(exceptionHandler => exceptionHandler.Run(async context =
 }));
 if (app.Environment.IsDevelopment()) app.MapOpenApi();
 app.UseHttpsRedirection();
+app.UseDefaultFiles();
+app.UseStaticFiles();
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapGet("/health/live", () => Results.Ok(new { status = "alive" })).AllowAnonymous();
+app.MapGet("/ui-config.json", (IConfiguration configuration, IWebHostEnvironment environment) =>
+{
+    var clientId = configuration["AzureAd:UiClientId"];
+    var apiScope = configuration["AzureAd:UiApiScope"];
+    var tenantId = configuration["AzureAd:TenantId"];
+    var entraUiConfigured = !string.IsNullOrWhiteSpace(clientId) &&
+        !string.IsNullOrWhiteSpace(apiScope) && !string.IsNullOrWhiteSpace(tenantId);
+    var developmentAuthentication = environment.IsDevelopment() &&
+        configuration.GetValue<bool>("Authentication:EnableDevelopmentAuthentication") && !hasEntraConfiguration;
+    return Results.Json(new
+    {
+        configured = entraUiConfigured || developmentAuthentication,
+        authMode = developmentAuthentication ? "development" : "entra",
+        clientId,
+        apiScope,
+        tenantId,
+        message = developmentAuthentication
+            ? "Local development identity is active. It bypasses Entra and must never be used outside local development."
+            : entraUiConfigured ? null : "Set the Entra SPA client ID, API scope, and tenant to enable sign-in."
+    });
+}).AllowAnonymous();
 app.MapControllers();
 app.Run();

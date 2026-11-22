@@ -4,9 +4,9 @@ using System.Security.Claims;
 namespace Banking_Multi_Agent_Assistant.Models;
 
 public sealed record AskRequest(
-    [property: Required, StringLength(4000, MinimumLength = 5)] string Question);
+    [Required, StringLength(4000, MinimumLength = 5)] string Question);
 
-public sealed record ReviewRequest([property: Required] bool? Approve);
+public sealed record ReviewRequest([Required] bool? Approve);
 
 public sealed record Citation(
     string Reference,
@@ -26,6 +26,9 @@ public sealed record AssistantAnswer(
     string ReviewReason,
     string Status,
     IReadOnlyList<Citation> Citations,
+    string[] Topics,
+    AgentFinding ComplianceAssessment,
+    AgentFinding RiskAssessment,
     DateTimeOffset CreatedAt);
 
 public sealed record QueryAnalysis(string Intent, string[] Topics, bool HighImpact);

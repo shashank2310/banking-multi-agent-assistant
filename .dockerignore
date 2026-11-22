@@ -2,5 +2,7 @@
 **/obj/
 **/.vs/
 **/.git/
+node_modules/
+wwwroot/js/app.bundle.js
 .env
 *.user

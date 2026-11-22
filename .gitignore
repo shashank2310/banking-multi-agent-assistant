@@ -12,3 +12,5 @@ appsettings.*.secrets.json
 *.p12
 *.pem
 *.key
+node_modules/
+wwwroot/js/app.bundle.js
