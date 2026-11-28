@@ -17,6 +17,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Banking-Multi-Agent-Assistant.csproj" />
+    <None Include="..\database\schema.pgsql" Link="schema.pgsql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

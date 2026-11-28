@@ -1,0 +1,70 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Net.Http.Json;
+
+namespace Banking_Multi_Agent_Assistant.Infrastructure;
+
+public sealed class OllamaChatCompatibilityHandler(string ollamaEndpoint) : DelegatingHandler
+{
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        if (request.RequestUri?.AbsolutePath.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase) != true || request.Content is null)
+            return await base.SendAsync(request, cancellationToken);
+
+        var openAiPayload = JsonNode.Parse(await request.Content.ReadAsStringAsync(cancellationToken))?.AsObject()
+            ?? throw new InvalidDataException("The Semantic Kernel chat request was empty.");
+        var nativePayload = new JsonObject
+        {
+            ["model"] = openAiPayload["model"]?.DeepClone(),
+            ["messages"] = openAiPayload["messages"]?.DeepClone(),
+            ["think"] = false,
+            ["stream"] = false
+        };
+        var options = new JsonObject();
+        CopyOption(openAiPayload, options, "temperature");
+        CopyOption(openAiPayload, options, "top_p");
+        CopyOption(openAiPayload, options, "stop");
+        options["num_predict"] = openAiPayload["max_tokens"]?.DeepClone() ?? JsonValue.Create(512);
+        if (options.Count > 0) nativePayload["options"] = options;
+
+        request.RequestUri = new Uri(new Uri(ollamaEndpoint, UriKind.Absolute), "api/chat");
+        request.Content = JsonContent.Create(nativePayload);
+        request.Headers.Authorization = null;
+        var response = await base.SendAsync(request, cancellationToken);
+        if (!response.IsSuccessStatusCode) return response;
+
+        var nativeResponse = await response.Content.ReadFromJsonAsync<OllamaChatResponse>(cancellationToken: cancellationToken)
+            ?? throw new InvalidDataException("Ollama returned an empty chat response.");
+        if (nativeResponse.Message is null)
+            throw new InvalidDataException("Ollama returned no assistant message.");
+
+        var openAiResponse = new
+        {
+            id = $"chatcmpl-{Guid.NewGuid():N}",
+            @object = "chat.completion",
+            created = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            model = nativeResponse.Model,
+            choices = new[]
+            {
+                new
+                {
+                    index = 0,
+                    message = new { role = "assistant", content = nativeResponse.Message.Content },
+                    finish_reason = "stop"
+                }
+            },
+            usage = new { prompt_tokens = 0, completion_tokens = 0, total_tokens = 0 }
+        };
+        response.Content = new StringContent(JsonSerializer.Serialize(openAiResponse), Encoding.UTF8, "application/json");
+        return response;
+    }
+
+    private static void CopyOption(JsonObject source, JsonObject destination, string name)
+    {
+        if (source[name] is { } value) destination[name] = value.DeepClone();
+    }
+
+    private sealed record OllamaChatResponse(string Model, OllamaChatMessage? Message);
+    private sealed record OllamaChatMessage(string Role, string Content);
+}

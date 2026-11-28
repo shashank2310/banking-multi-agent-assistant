@@ -62,6 +62,25 @@ public sealed class PostgresAuditRepository(NpgsqlDataSource? dataSource) : IAud
         return result is string json ? JsonSerializer.Deserialize<AssistantAnswer>(json, JsonOptions) : null;
     }
 
+    public async Task<IReadOnlyList<QuerySummary>> ListQueriesAsync(AssistantIdentity identity, CancellationToken cancellationToken)
+    {
+        await using var command = RequireDataSource().CreateCommand("""
+            SELECT query_id, COALESCE(result_json->>'intent', 'Knowledge request'), review_status, created_at
+            FROM assistant_queries
+            WHERE tenant_id = @tenant_id AND owner_id = @owner_id
+            ORDER BY created_at DESC, query_id
+            LIMIT 50
+            """);
+        command.Parameters.AddWithValue("tenant_id", identity.TenantId);
+        command.Parameters.AddWithValue("owner_id", identity.UserId);
+
+        var queries = new List<QuerySummary>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+            queries.Add(new QuerySummary(reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.GetFieldValue<DateTimeOffset>(3)));
+        return queries;
+    }
+
     public async Task<IReadOnlyList<AssistantAnswer>> ListPendingReviewsAsync(AssistantIdentity reviewer, CancellationToken cancellationToken)
     {
         var dataSource = RequireDataSource();
@@ -86,7 +105,7 @@ public sealed class PostgresAuditRepository(NpgsqlDataSource? dataSource) : IAud
         return answers;
     }
 
-    public async Task<bool> ReviewQueryAsync(Guid queryId, AssistantIdentity reviewer, bool approve, CancellationToken cancellationToken)
+    public async Task<bool> ReviewQueryAsync(Guid queryId, AssistantIdentity reviewer, bool approve, string? rationale, CancellationToken cancellationToken)
     {
         var dataSource = RequireDataSource();
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
@@ -98,11 +117,12 @@ public sealed class PostgresAuditRepository(NpgsqlDataSource? dataSource) : IAud
             SET review_status = @status,
                 reviewed_by = @reviewer_id,
                 reviewed_at = now(),
-                result_json = jsonb_set(result_json, '{status}', to_jsonb(@status::text), true)
+                result_json = result_json || jsonb_build_object('status', @status::text, 'reviewRationale', @rationale::text, 'reviewedAt', now())
             WHERE query_id = @query_id AND tenant_id = @tenant_id
                 AND review_status = 'Pending' AND owner_id <> @reviewer_id
             """, connection, transaction);
         update.Parameters.AddWithValue("status", status);
+        update.Parameters.AddWithValue("rationale", NpgsqlDbType.Text, (object?)rationale ?? DBNull.Value);
         update.Parameters.AddWithValue("reviewer_id", reviewer.UserId);
         update.Parameters.AddWithValue("query_id", queryId);
         update.Parameters.AddWithValue("tenant_id", reviewer.TenantId);

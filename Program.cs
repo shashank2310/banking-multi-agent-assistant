@@ -10,10 +10,15 @@ using Npgsql;
 
 var builder = WebApplication.CreateBuilder(args);
 var assistantOptions = builder.Configuration.GetSection(AssistantOptions.SectionName).Get<AssistantOptions>() ?? new AssistantOptions();
+if (!double.IsFinite(assistantOptions.MinimumCosineSimilarity) || assistantOptions.MinimumCosineSimilarity is <= 0 or > 1)
+    throw new InvalidOperationException("Assistant:MinimumCosineSimilarity must be greater than zero and at most one.");
 builder.Services.Configure<AssistantOptions>(builder.Configuration.GetSection(AssistantOptions.SectionName));
 builder.Services.AddControllers();
 builder.Services.AddOpenApi();
 builder.Services.AddProblemDetails();
+builder.Services.AddHealthChecks().AddCheck<PostgresReadinessCheck>("postgres");
+builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(options =>
+    options.MultipartBodyLengthLimit = 100 * 1024 * 1024);
 builder.Services.AddRateLimiter(rateLimiter => rateLimiter.AddPolicy("assistant", context =>
     RateLimitPartition.GetFixedWindowLimiter(
         context.User.FindFirst("oid")?.Value ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
@@ -71,12 +76,31 @@ switch (assistantOptions.AiProvider.Trim())
         {
             throw new InvalidOperationException("Configure a valid Assistant:OllamaEndpoint and Assistant:OllamaChatModel.");
         }
+        var chatHandler = new OllamaChatCompatibilityHandler(assistantOptions.OllamaEndpoint)
+        {
+            InnerHandler = new HttpClientHandler()
+        };
+        var chatHttpClient = new HttpClient(chatHandler) { Timeout = TimeSpan.FromMinutes(5) };
         kernelBuilder.AddOpenAIChatCompletion(
             assistantOptions.OllamaChatModel,
             new Uri(ollamaEndpoint, "v1"),
-            "ollama");
+            apiKey: "ollama",
+            httpClient: chatHttpClient);
         builder.Services.AddHttpClient<OllamaQueryEmbeddingService>();
+        builder.Services.AddHttpClient(nameof(OllamaReadinessCheck), client => client.Timeout = TimeSpan.FromSeconds(5));
+        builder.Services.AddHealthChecks().AddCheck<OllamaReadinessCheck>("ollama");
         builder.Services.AddScoped<IQueryEmbeddingService, OllamaQueryEmbeddingService>();
+        break;
+    case "OpenAI":
+        var openAiKey = builder.Configuration["Assistant:OpenAIApiKey"];
+        if (string.IsNullOrWhiteSpace(openAiKey) || string.IsNullOrWhiteSpace(assistantOptions.OpenAIChatModel) ||
+            string.IsNullOrWhiteSpace(assistantOptions.OpenAIEmbeddingModel))
+        {
+            throw new InvalidOperationException("Configure Assistant:OpenAIApiKey, OpenAIChatModel, and OpenAIEmbeddingModel when AiProvider is OpenAI.");
+        }
+        kernelBuilder.AddOpenAIChatCompletion(assistantOptions.OpenAIChatModel, apiKey: openAiKey);
+        builder.Services.AddSingleton(new OpenAI.Embeddings.EmbeddingClient(assistantOptions.OpenAIEmbeddingModel, openAiKey));
+        builder.Services.AddScoped<IQueryEmbeddingService, OpenAIQueryEmbeddingService>();
         break;
     case "AzureOpenAI":
         if (!Uri.TryCreate(assistantOptions.AzureOpenAIEndpoint, UriKind.Absolute, out var openAiEndpoint) ||
@@ -90,7 +114,7 @@ switch (assistantOptions.AiProvider.Trim())
         builder.Services.AddScoped<IQueryEmbeddingService, AzureOpenAIQueryEmbeddingService>();
         break;
     default:
-        throw new InvalidOperationException("Assistant:AiProvider must be either 'Ollama' or 'AzureOpenAI'.");
+        throw new InvalidOperationException("Assistant:AiProvider must be 'Ollama', 'OpenAI', or 'AzureOpenAI'.");
 }
 builder.Services.AddSingleton(kernelBuilder.Build());
 
@@ -98,6 +122,9 @@ if (!string.IsNullOrWhiteSpace(assistantOptions.PostgreSqlConnectionString))
 {
     builder.Services.AddSingleton(NpgsqlDataSource.Create(assistantOptions.PostgreSqlConnectionString));
 }
+builder.Services.AddSingleton(serviceProvider =>
+    new PostgresKnowledgeRepository(serviceProvider.GetService<NpgsqlDataSource>(), builder.Environment.IsDevelopment()));
+builder.Services.AddScoped<KnowledgeDocumentService>();
 builder.Services.AddScoped<IAuditRepository>(serviceProvider =>
     new PostgresAuditRepository(serviceProvider.GetService<NpgsqlDataSource>()));
 builder.Services.AddScoped<IQueryUnderstandingAgent, QueryUnderstandingAgent>();
@@ -142,10 +169,11 @@ if (app.Environment.IsDevelopment()) app.MapOpenApi();
 app.UseHttpsRedirection();
 app.UseDefaultFiles();
 app.UseStaticFiles();
-app.UseRateLimiter();
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 app.MapGet("/health/live", () => Results.Ok(new { status = "alive" })).AllowAnonymous();
+app.MapHealthChecks("/health/ready").AllowAnonymous();
 app.MapGet("/ui-config.json", (IConfiguration configuration, IWebHostEnvironment environment) =>
 {
     var clientId = configuration["AzureAd:UiClientId"];
@@ -159,6 +187,8 @@ app.MapGet("/ui-config.json", (IConfiguration configuration, IWebHostEnvironment
     {
         configured = entraUiConfigured || developmentAuthentication,
         authMode = developmentAuthentication ? "development" : "entra",
+        aiProvider = assistantOptions.AiProvider,
+        retrievalProvider = assistantOptions.RetrievalProvider,
         clientId,
         apiScope,
         tenantId,

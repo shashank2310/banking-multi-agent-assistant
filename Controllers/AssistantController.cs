@@ -26,6 +26,15 @@ public sealed class AssistantController(IAssistantOrchestrator orchestrator, IAu
         return Ok(answer);
     }
 
+    [HttpGet("queries")]
+    [Authorize(Policy = "AssistantUser")]
+    public async Task<ActionResult<IReadOnlyList<QuerySummary>>> ListQueries(CancellationToken cancellationToken)
+    {
+        var identity = AssistantIdentity.FromClaims(User);
+        if (identity is null) return Forbid();
+        return Ok(await auditRepository.ListQueriesAsync(identity, cancellationToken));
+    }
+
     [HttpGet("queries/{queryId:guid}")]
     [Authorize(Policy = "AssistantUser")]
     [ProducesResponseType<AssistantAnswer>(StatusCodes.Status200OK)]
@@ -60,7 +69,8 @@ public sealed class AssistantController(IAssistantOrchestrator orchestrator, IAu
         var reviewer = AssistantIdentity.FromClaims(User);
         if (reviewer is null) return Forbid();
 
-        var updated = await auditRepository.ReviewQueryAsync(queryId, reviewer, request.Approve!.Value, cancellationToken);
+        var rationale = string.IsNullOrWhiteSpace(request.Rationale) ? null : request.Rationale.Trim();
+        var updated = await auditRepository.ReviewQueryAsync(queryId, reviewer, request.Approve!.Value, rationale, cancellationToken);
         return updated ? NoContent() : Conflict(new ProblemDetails
         {
             Status = StatusCodes.Status409Conflict,

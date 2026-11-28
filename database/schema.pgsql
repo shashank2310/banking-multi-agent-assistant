@@ -33,6 +33,47 @@ CREATE TABLE IF NOT EXISTS audit_events (
 CREATE INDEX IF NOT EXISTS ix_audit_events_query
 	ON audit_events (tenant_id, query_id, occurred_at);
 
+CREATE TABLE IF NOT EXISTS knowledge_documents (
+	document_id UUID PRIMARY KEY,
+	tenant_id TEXT NOT NULL,
+	title TEXT NOT NULL,
+	source_uri TEXT NOT NULL,
+	checksum TEXT NOT NULL,
+	source_content TEXT NOT NULL,
+	chunk_count INTEGER NOT NULL DEFAULT 0,
+	uploaded_by TEXT NOT NULL,
+	updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ix_knowledge_documents_tenant_source
+	ON knowledge_documents (tenant_id, source_uri);
+ALTER TABLE knowledge_documents ADD COLUMN IF NOT EXISTS source_xml TEXT;
+ALTER TABLE knowledge_documents ADD COLUMN IF NOT EXISTS embedding_profile TEXT;
+
+CREATE TABLE IF NOT EXISTS knowledge_chunks (
+	chunk_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	document_id UUID NOT NULL REFERENCES knowledge_documents(document_id) ON DELETE CASCADE,
+	tenant_id TEXT NOT NULL,
+	allowed_roles TEXT[] NOT NULL,
+	title TEXT NOT NULL,
+	source_uri TEXT NOT NULL,
+	section TEXT NOT NULL,
+	content TEXT NOT NULL,
+	embedding REAL[] NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_knowledge_chunks_tenant ON knowledge_chunks (tenant_id);
+CREATE INDEX IF NOT EXISTS ix_knowledge_chunks_roles ON knowledge_chunks USING GIN (allowed_roles);
+CREATE INDEX IF NOT EXISTS ix_knowledge_chunks_content ON knowledge_chunks USING GIN (to_tsvector('english', content));
+
+CREATE TABLE IF NOT EXISTS document_audit_events (
+	event_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	tenant_id TEXT NOT NULL,
+	actor_id TEXT NOT NULL,
+	event_type TEXT NOT NULL,
+	payload JSONB NOT NULL,
+	occurred_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_document_audit_events_tenant ON document_audit_events (tenant_id, occurred_at DESC);
+
 CREATE OR REPLACE FUNCTION prevent_audit_event_mutation()
 RETURNS TRIGGER LANGUAGE plpgsql AS $$
 BEGIN

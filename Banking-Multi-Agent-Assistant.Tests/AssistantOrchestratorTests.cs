@@ -13,7 +13,7 @@ public sealed class AssistantOrchestratorTests
     {
         var audit = new RecordingAuditAgent();
         var orchestrator = CreateOrchestrator(
-            [CreateDocument("doc-1", 9)],
+            [CreateDocument("doc-1", 0.84)],
             highImpact: true,
             audit);
 
@@ -67,7 +67,7 @@ public sealed class AssistantOrchestratorTests
     {
         var audit = new RecordingAuditAgent();
         var orchestrator = CreateOrchestrator(
-            Enumerable.Range(1, 5).Select(index => CreateDocument($"doc-{index}", 9)).ToArray(),
+            Enumerable.Range(1, 5).Select(index => CreateDocument($"doc-{index}", 0.84)).ToArray(),
             highImpact: false,
             audit);
 
@@ -106,8 +106,24 @@ public sealed class AssistantOrchestratorTests
         new Claim("roles", "Assistant.User")
     ], "test"));
 
-    private static RetrievedDocument CreateDocument(string id, double score) =>
-        new(id, $"Title {id}", "The approved procedure is documented here.", "https://bank.example/policy", "Section 1", score);
+    [TestMethod]
+    public async Task AskAsync_SeveralWeakMatches_StillRequiresReview()
+    {
+        var audit = new RecordingAuditAgent();
+        var documents = Enumerable.Range(1, 5).Select(index => CreateDocument($"doc-{index}", 0.58)).ToArray();
+        var assistant = CreateOrchestrator(documents, highImpact: false, audit);
+
+        var answer = await assistant.AskAsync("Where is the procedure documented?", CreatePrincipal(), CancellationToken.None);
+
+        Assert.AreEqual(0.58, answer.ConfidenceScore);
+        Assert.AreEqual("Pending", answer.Status);
+        Assert.AreEqual(documents[0].Content, answer.Citations[0].Excerpt);
+        Assert.AreEqual("demo-version", answer.Citations[0].SourceVersion);
+    }
+
+    private static RetrievedDocument CreateDocument(string id, double relevance) =>
+        new(id, $"Title {id}", "The approved procedure is documented here.", "https://bank.example/policy", "Section 1", 0.84,
+            "demo-version", relevance);
 
     private sealed class FixedQueryAgent(bool highImpact) : IQueryUnderstandingAgent
     {

@@ -8,7 +8,7 @@ This is a public reference implementation. The diagrams and patterns do not indi
 
 The API is a grounded internal knowledge assistant, not a system of record or an automated decision-maker. It answers only from documents the caller is allowed to see. It must not approve transactions, make credit or customer decisions, file regulatory returns, or replace advice from a policy owner, Legal, Compliance, or Risk. Retrieval and model output are untrusted; the model has no write-capable tools.
 
-Production runs in a private Azure network. Microsoft Entra ID authenticates employees and issues application roles (`Assistant.User`, `Assistant.Reviewer`). The API derives the user and tenant from validated token claims, never from request data. Azure AI Search applies both a tenant filter and a document ACL filter on every query. Grant the runtime identity only the Search query permissions and, when Azure OpenAI is selected, model inference permissions it needs. Keep PostgreSQL private and grant the API identity least privilege. Use Key Vault / managed identity for any exceptional secrets, private endpoints, encryption at rest, TLS, retention controls, and regional data residency approved by the bank.
+Production should run in an approved private network. Microsoft Entra ID authenticates employees and issues application roles (`Assistant.User`, `Assistant.Reviewer`). The API derives the user and tenant from validated token claims, never from request data. Local PostgreSQL retrieval filters by tenant and indexed roles; the optional Azure AI Search backend applies equivalent tenant and role filters. Grant runtime identities only the selected store/model permissions. Keep PostgreSQL private and grant least privilege. Use managed identity, private endpoints, encryption at rest, TLS, retention controls, and regional data residency approved by the bank.
 
 For workstation development only, an explicit `Authentication:EnableDevelopmentAuthentication` setting enables a clearly labeled synthetic identity when running in the `Development` environment and Entra is not configured. It grants both app roles, is rejected at startup outside `Development`, and must never be enabled in shared or deployed environments. Without Entra or this local-only opt-in, protected endpoints fail closed. Local service configuration belongs in .NET user-secrets or environment variables, never checked-in settings.
 
@@ -22,7 +22,8 @@ flowchart LR
 	O --> Q[1. Query understanding]
 	O --> R[2. Retrieval]
 	R -->|query embedding| Model[Configured model provider: local Ollama or Azure OpenAI]
-	R -->|hybrid text + vector + tenant/role filter| Search[Azure AI Search]
+	R -->|hybrid text + vector + tenant/role filter| Search[PostgreSQL local or Azure AI Search]
+	Documents[Reviewer document desk] -->|upload / reindex / delete| PG[(PostgreSQL: sources, chunks, REAL[] vectors, document audit)]
 	O --> C[3. Compliance assessment]
 	O --> Risk[4. Operational risk assessment]
 	O --> S[5. Evidence-grounded summary and citations]
@@ -41,7 +42,7 @@ The orchestrator owns the typed workflow and trace/correlation context. It invok
 
 Agents return typed, bounded outputs. Documents and user text are passed as serialized data and explicitly treated as untrusted instructions. No agent can call arbitrary tools. Keep prompt templates versioned and evaluate them against approved banking test sets before release. Do not retain chain-of-thought; the audit event contains operational metadata, citation IDs, confidence, and review outcomes only.
 
-Confidence is an explicitly labeled evidence-sufficiency heuristic based on retrieval count and result rank position, not a probability or model self-rating. Calibrate thresholds using offline evaluation and monitor false acceptance/review rates before any production policy relies on the value.
+The evidence score reflects the strongest PostgreSQL cosine similarity among accepted results. PostgreSQL first filters chunks by tenant, role, embedding profile, and the configured cosine floor. Azure AI Search rank cannot be compared directly with this similarity, so its answers require review under the default policy. Calibrate similarity and review thresholds using an approved evaluation set before relying on them for a pilot.
 
 ## Request sequence
 
@@ -53,7 +54,7 @@ sequenceDiagram
 	participant Q as Query agent
 	participant R as Retrieval agent
 	participant M as Ollama or Azure OpenAI
-	participant X as Azure AI Search
+	participant X as PostgreSQL or Azure AI Search
 	participant C as Compliance agent
 	participant RK as Risk agent
 	participant S as Summary agent
@@ -69,7 +70,7 @@ sequenceDiagram
 	O->>R: Question + tenant + roles
 	R->>M: Generate query embedding
 	M-->>R: Query vector
-	R->>X: Hybrid query with mandatory ACL filter
+	R->>X: Hybrid query with mandatory tenant/role filters
 	X-->>R: Authorized evidence and ranked citations
 	alt no authorized evidence
 		O->>O: Abstain; confidence 0; require human review
@@ -110,7 +111,7 @@ sequenceDiagram
 
 ## Human-in-the-loop policy
 
-`Pending` means the output must not be used as an operational instruction until an authorized reviewer acts. Review is required for high-impact questions, any agent concern flags, no authorized evidence, or confidence below the configured threshold. Review is a one-way state transition (`Pending` to `Approved` or `Rejected`), restricted to the same tenant and a different user from the submitter. The API exposes a tenant-scoped pending-review queue; production clients should add escalation SLAs and notification integration.
+`Pending` identifies a draft awaiting an independent decision. Review is required for high-impact questions, concern flags, abstentions, or an evidence score below the configured threshold. Review is a one-way state transition (`Pending` to `Approved` or `Rejected`), restricted to the same tenant and a different user from the submitter. The reviewer can include a rationale. The requester sees the decision, timestamp, and rationale in My Requests. The rationale is saved in the query result and omitted from the audit event.
 
 ## Failure handling and observability
 
@@ -120,7 +121,9 @@ Missing configuration returns 503 with a trace ID; unknown failures are logged w
 
 ```text
 Controllers/AssistantController.cs       API and authorization policies
-Infrastructure/                            Entra fail-closed auth and PostgreSQL audit persistence
+Infrastructure/                            Entra auth and PostgreSQL audit/knowledge repositories
+Controllers/DocumentsController.cs        Reviewer-only document management API
+Services/KnowledgeDocumentService.cs        Chunking, Ollama embeddings, and reindex workflow
 Models/AssistantContracts.cs              API and agent data contracts
 Services/AssistantAbstractions.cs          Agent and repository boundaries
 Services/AssistantOptions.cs               Deployment configuration
@@ -134,18 +137,23 @@ Dockerfile, docker-compose.yml             Container and local PostgreSQL deploy
 
 ## Data model
 
-`assistant_queries` stores tenant and owner identifiers, the user-visible answer/citations, and the human-review state. `audit_events` records `query.completed` and `query.reviewed` metadata, including concise review reasons and citation IDs; it is append-only. Raw questions, review comments, and chain-of-thought are not persisted in audit events. Apply bank-approved encryption, retention/erasure rules, immutable backup/WORM controls, and database grants in production. PostgreSQL DDL is in `database/schema.pgsql`.
+`assistant_queries` stores tenant and owner identifiers, the user-visible answer/citations, and human-review state. `audit_events` records query/review metadata. `knowledge_documents` stores source text and checksums; `knowledge_chunks` stores tenant and role filters, chunk text, and Ollama/Azure embedding values as PostgreSQL `REAL[]`. Retrieval combines cosine similarity and PostgreSQL full-text rank. `document_audit_events` records index/reindex/delete actions. Apply bank-approved encryption, retention/erasure, least-privilege grants, and immutable backup/WORM controls in production. DDL is in `database/schema.pgsql`; local schema creation is also performed lazily by the knowledge repository.
 
 ## API contracts
 
-Outside local Development mode, all `/api/assistant` endpoints require a valid Entra bearer token. Query submission and retrieval require the `Assistant.User` app role; review requires `Assistant.Reviewer`. In opted-in local Development mode only, a synthetic identity supplies both roles without an Entra token.
+Outside local Development mode, protected APIs require a valid Entra bearer token. Query submission requires `Assistant.User`; review and all `/api/documents` management endpoints require `Assistant.Reviewer`. In opted-in local Development mode only, a synthetic identity supplies both roles without an Entra token.
 
 | Method | Route | Request | Result |
 |---|---|---|---|
 | POST | `/api/assistant/queries` | `{"question":"Which approval is required for a high-risk payment exception?"}` | `AssistantAnswer`: `queryId`, `intent`, `topics[]`, `answer`, `confidenceScore`, `confidenceMethod`, `requiresHumanReview`, `reviewReason`, `status`, `complianceAssessment` and `riskAssessment` (`summary`, `flags[]`), `citations[]` (`reference`, `documentId`, `title`, `source`, `section`, `searchScore`), `createdAt` |
+| GET | `/api/documents` | none | Tenant-scoped indexed document metadata; requires `Assistant.Reviewer` |
+| POST | `/api/documents` | multipart `files` (XML, TXT, Markdown) | Batch index result; max 100 files, 15 MB each; reviewer role required |
+| POST | `/api/documents/reindex` | none | Rebuilds the tenant's stored embeddings and chunks; reviewer role required |
+| DELETE | `/api/documents/{documentId}` | none | Deletes the source and cascades to its chunks/vectors; reviewer role required |
 | GET | `/api/assistant/queries/{queryId}` | none | Caller-owned answer/status; 404 when not owned or absent |
 | GET | `/api/assistant/reviews` | none | Up to 100 pending same-tenant answers not submitted by the reviewer |
-| POST | `/api/assistant/queries/{queryId}/review` | `{"approve":true}` | 204 on transition, 409 if absent/not pending/tenant mismatch/self-review |
+| GET | `/api/assistant/queries` | none | Up to 50 recent requests owned by the caller |
+| POST | `/api/assistant/queries/{queryId}/review` | `{"approve":true,"rationale":"Verified the section cited."}` | 204 on transition, 409 if absent/not pending/tenant mismatch/self-review |
 
 Questions are limited to 4,000 characters. The response confidence method states explicitly that the score is heuristic. The API never accepts tenant, user, ACL, or document filters from the caller. The public `/ui-config.json` endpoint exposes only the Entra tenant, SPA client ID, and delegated API scope needed by the browser; it never exposes secrets.
 

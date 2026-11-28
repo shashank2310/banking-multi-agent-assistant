@@ -1,0 +1,50 @@
+.document-upload, .document-summary, .document-row {
+  display: grid;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+.document-upload { grid-template-columns: minmax(0, 1fr) auto auto; }
+.document-upload h2 { margin: 0; font-size: 18px; }
+.document-upload p, .documents-footnote { margin: 5px 0 0; color: var(--muted); font-size: 13px; }
+.document-upload input { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+.file-picker {
+  grid-column: 2;
+  display: grid;
+  max-width: 205px;
+  min-width: 125px;
+  padding: 7px 11px;
+  border: 1px dashed #89a293;
+  border-radius: 8px;
+  color: var(--accent);
+  cursor: pointer;
+}
+.file-picker:hover { background: #edf5eb; }
+.document-upload:has(input:focus-visible) .file-picker { outline: 3px solid #278b74; outline-offset: 3px; }
+.file-picker span { font-weight: 650; font-size: 14px; }
+.file-picker small { color: var(--muted); overflow-wrap: anywhere; }
+.document-summary { grid-template-columns: auto 1fr auto; margin: 12px 0; }
+.document-summary strong { display: block; font-size: 23px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.documents-list { display: grid; gap: 8px; }
+.document-row { grid-template-columns: minmax(0, 1fr) auto auto; border-radius: 11px; }
+.document-main { min-width: 0; overflow-wrap: anywhere; }
+.document-main > * { display: block; }
+.document-main small, .document-chunks { color: var(--muted); font-size: 12px; }
+.document-main span { font-size: 13px; }
+.documents-footnote { margin-top: 12px; }
+@media (max-width: 820px) {
+  .document-upload { grid-template-columns: 1fr auto; }
+  .document-upload-copy { grid-column: 1 / -1; }
+  .file-picker { grid-column: 1; }
+}
+@media (max-width: 480px) {
+  .document-upload, .document-summary, .document-row { padding: 12px; gap: 8px; }
+  .document-summary { grid-template-columns: 1fr 1fr; }
+  .document-summary button { grid-column: 1 / -1; justify-self: start; }
+  .document-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .document-main { grid-row: span 2; }
+  .document-chunks { text-align: right; }
+}

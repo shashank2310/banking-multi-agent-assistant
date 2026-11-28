@@ -10,6 +10,10 @@ const state = {
 };
 
 const $ = (id) => document.getElementById(id);
+const viewTitles = { workspace: "Knowledge desk", history: "My requests", reviews: "Review desk", documents: "Documents" };
+const statusLabels = { Pending: "Awaiting review", Approved: "Approved", Rejected: "Rejected", NotRequired: "Review not required" };
+const formatIntent = (intent) => String(intent || "Knowledge request").replaceAll("_", " ");
+const formatDate = (date) => new Date(date).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
 }[char]));
@@ -50,17 +54,20 @@ function setBusy(isBusy) {
 }
 
 function showView(name) {
+  if (!Object.hasOwn(viewTitles, name)) return;
+  hideError();
   state.activeView = name;
-  $("workspace-view").classList.toggle("hidden", name !== "workspace");
-  $("reviews-view").classList.toggle("hidden", name !== "reviews");
+  Object.keys(viewTitles).forEach((view) => $(`${view}-view`).classList.toggle("hidden", name !== view));
   document.querySelectorAll(".nav-item").forEach((item) => {
     const active = item.dataset.view === name;
     item.classList.toggle("active", active);
     if (active) item.setAttribute("aria-current", "page");
     else item.removeAttribute("aria-current");
   });
-  $("topbar-title").textContent = name === "reviews" ? "REVIEW DESK" : "KNOWLEDGE DESK";
+  $("topbar-title").textContent = viewTitles[name];
+  if (name === "history") loadHistory();
   if (name === "reviews" && state.account) loadReviews();
+  if (name === "documents" && state.account) loadDocuments();
 }
 
 async function loadConfig() {
@@ -71,6 +78,8 @@ async function loadConfig() {
   } catch {
     state.config = { configured: false, message: "The application configuration could not be loaded." };
   }
+  const providerLabels = { Ollama: "Ollama · Local models", OpenAI: "OpenAI", AzureOpenAI: "Azure OpenAI" };
+  $("model-label").textContent = providerLabels[state.config.aiProvider] || "Knowledge assistant";
 
   if (state.config.authMode === "development" && state.config.configured) {
     state.account = { name: "Local developer" };
@@ -140,6 +149,7 @@ async function signIn() {
     state.accessToken = result.accessToken || null;
     setSignedIn(state.account);
     setConnection("API ready", "");
+    showView(state.activeView);
     toast("You are signed in. Your API role determines which actions are available.");
   } catch (error) {
     if (error?.errorCode !== "user_cancelled") showError("Sign-in did not complete. Verify the Entra SPA redirect URI, API scope consent, and role assignment.");
@@ -150,6 +160,14 @@ async function signIn() {
 async function signOut() {
   state.accessToken = null;
   state.account = null;
+  for (const id of ["answer-panel", "history-list", "review-list", "documents-list"]) $(id).replaceChildren();
+  for (const id of ["review-count", "document-count", "review-empty", "documents-empty"]) $(id).classList.add("hidden");
+  for (const id of ["documents-total", "chunks-total"]) $(id).textContent = "0";
+  $("answer-panel").classList.add("hidden");
+  $("welcome-panel").classList.remove("hidden");
+  $("question-input").value = "";
+  $("question-input").dispatchEvent(new Event("input"));
+  showView("workspace");
   if (!state.client) return;
   try {
     await state.client.logoutPopup({ account: state.client.getActiveAccount(), postLogoutRedirectUri: window.location.origin + "/" });
@@ -181,11 +199,13 @@ async function getAccessToken() {
 }
 
 async function apiFetch(url, options = {}) {
+  const account = state.account;
   const token = await getAccessToken();
   const headers = new Headers(options.headers || {});
   if (token) headers.set("Authorization", `Bearer ${token}`);
-  if (options.body) headers.set("Content-Type", "application/json");
+  if (options.body && !(options.body instanceof FormData)) headers.set("Content-Type", "application/json");
   const response = await fetch(url, { ...options, headers, cache: "no-store" });
+  if (account !== state.account) throw new Error("The sign-in session changed. Try the request again.");
   if (response.status === 401) {
     state.accessToken = null;
     setConnection("Session expired", "error");
@@ -224,32 +244,37 @@ function safeSourceLink(source) {
 
 function renderCitations(citations) {
   if (!Array.isArray(citations) || citations.length === 0) return "";
-  return `<section class="citation-list"><h3>RETRIEVED SOURCES · ${citations.length}</h3>${citations.map((citation) => {
+  return `<section class="citation-list"><h3>Source evidence <span>${citations.length}</span></h3>${citations.map((citation) => {
     const href = safeSourceLink(citation.source);
     const title = esc(citation.title || citation.documentId || "Untitled source");
     const titleMarkup = href ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${title}</a>` : title;
-    const meta = [citation.section, citation.documentId ? `ID ${citation.documentId}` : null].filter(Boolean).join(" · ");
-    return `<div class="citation-item"><span class="citation-ref">[${esc(citation.reference)}]</span><div class="citation-copy"><strong>${titleMarkup}</strong><small>${esc(meta || citation.source || "Source metadata not provided")}</small></div><span class="citation-score">${Number.isFinite(citation.searchScore) ? `RANK ${Number(citation.searchScore).toFixed(3)}` : ""}</span></div>`;
+    const version = citation.sourceVersion ? `<span title="${esc(citation.sourceVersion)}">Version ${esc(citation.sourceVersion.slice(0, 12))}</span>` : "";
+    const excerpt = citation.excerpt ? `<details class="citation-excerpt"><summary>View indexed excerpt</summary><blockquote>${esc(citation.excerpt)}</blockquote>${version}</details>` : version;
+    return `<article class="citation-item"><span class="citation-ref">${esc(citation.reference)}</span><div class="citation-copy"><strong>${titleMarkup}</strong>${citation.section ? `<small>${esc(citation.section)}</small>` : ""}${excerpt}</div></article>`;
   }).join("")}</section>`;
 }
 
-function renderAnswer(answer) {
+function renderStatus(status) {
+  return `<span class="review-status ${esc((status || "").toLowerCase())}">${esc(statusLabels[status] || "Status unavailable")}</span>`;
+}
+
+function renderAnswer(answer, fromHistory = false) {
   $("welcome-panel").classList.add("hidden");
   const topics = Array.isArray(answer.topics) ? answer.topics : [];
   const percentage = Math.max(0, Math.min(100, Math.round((Number(answer.confidenceScore) || 0) * 100)));
-  const confidenceBucket = Math.round(percentage / 10) * 10;
-  const statusClass = answer.status === "Pending" ? "pending" : "notrequired";
-  const statusText = answer.status === "Pending" ? "HUMAN REVIEW REQUIRED" : "REVIEW NOT TRIGGERED";
-  const intent = esc(answer.intent || "Knowledge request").replaceAll("_", " ");
+  const intent = esc(formatIntent(answer.intent));
   const content = esc(answer.answer || "The assistant returned no answer.").replace(/\[(C[1-9]\d*)\]/g, '<span class="citation-mark">[$1]</span>');
   const topicMarkup = topics.length ? `<div class="topic-row">${topics.map((topic) => `<span class="topic-chip">${esc(topic)}</span>`).join("")}</div>` : "";
   $("answer-panel").innerHTML = `
-    <div class="answer-head"><div><div class="section-kicker">GROUNDED RESPONSE</div><div class="answer-title">${intent}</div></div><span class="answer-meta">${esc(new Date(answer.createdAt).toLocaleString())}</span></div>
+    <div class="answer-head"><div><h2 class="answer-title">${intent}</h2><time class="answer-meta" datetime="${esc(answer.createdAt)}">${esc(formatDate(answer.createdAt))}</time></div>${renderStatus(answer.status)}</div>
+    ${fromHistory ? '<button type="button" class="text-button answer-back" data-back-to-history>← Back to my requests</button>' : ""}
     ${topicMarkup}
     <div class="answer-content">${content}</div>
-    ${answer.requiresHumanReview ? `<div class="review-reason"><span class="assessment-label">WHY THIS NEEDS A REVIEWER</span><p>${esc(answer.reviewReason)}</p></div>` : ""}
+    <p class="answer-advisory">Advisory only. Verify critical guidance with the source owner.</p>
+    ${answer.requiresHumanReview ? `<div class="review-reason"><strong>Why review was requested</strong><p>${esc(answer.reviewReason)}</p>${answer.status === "Pending" ? '<p>Wait for an independent decision before acting on this draft.</p>' : ""}</div>` : ""}
+    ${answer.reviewedAt ? `<div class="review-decision"><strong>Reviewer decision</strong><time datetime="${esc(answer.reviewedAt)}">${esc(formatDate(answer.reviewedAt))}</time>${answer.reviewRationale ? `<p>${esc(answer.reviewRationale)}</p>` : ""}</div>` : ""}
     <div class="answer-bottom">${renderAssessments(answer)}</div>
-    <div class="confidence-row"><span class="confidence-label">EVIDENCE SUFFICIENCY</span><div class="confidence-track" role="progressbar" aria-label="Evidence sufficiency heuristic" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percentage}"><div class="confidence-fill confidence-${confidenceBucket}"></div></div><span class="confidence-value">${percentage}%</span><span class="review-status ${statusClass}">${statusText}</span></div>
+    <div class="confidence-row"><span class="confidence-label">Evidence score</span><meter min="0" max="100" value="${percentage}" aria-label="Evidence score"></meter><strong>${percentage}%</strong></div>
     <p class="confidence-method">${esc(answer.confidenceMethod || "Evidence score is a heuristic, not a probability.")}</p>
     ${renderCitations(answer.citations)}
   `;
@@ -279,19 +304,99 @@ async function askQuestion() {
 }
 
 function renderReviewCard(answer) {
-  const date = new Date(answer.createdAt);
-  const citationCount = Array.isArray(answer.citations) ? answer.citations.length : 0;
-  const topics = Array.isArray(answer.topics) ? answer.topics.join(", ") : answer.intent;
+  const title = formatIntent(answer.intent);
   const content = esc(answer.answer || "No answer body was returned.");
   return `<article class="review-card" data-query-id="${esc(answer.queryId)}">
-    <div class="review-card-top"><strong>${esc(topics || "Knowledge request")}</strong><time>${esc(date.toLocaleString())}</time></div>
+    <div class="review-card-top"><h2>${esc(title)}</h2><time datetime="${esc(answer.createdAt)}">${esc(formatDate(answer.createdAt))}</time></div>
     <div class="review-reason">${esc(answer.reviewReason || "Review requested by the workflow.")}</div>
     <div class="review-answer">${content}</div>
-    <div class="review-citations">${citationCount} cited source${citationCount === 1 ? "" : "s"} · Evidence heuristic ${Math.round((Number(answer.confidenceScore) || 0) * 100)}%</div>
-    <div class="review-assessments">${renderAssessments(answer)}</div>
+    <div class="answer-bottom">${renderAssessments(answer)}</div>
     ${renderCitations(answer.citations)}
-    <div class="review-actions"><button class="button button-outline" type="button" data-review="false">Reject</button><button class="button button-approve" type="button" data-review="true">Approve answer</button></div>
+    <div class="review-actions"><label>Decision rationale <span>(optional)</span><textarea maxlength="1000" rows="2" data-rationale placeholder="What supports your decision?"></textarea></label><div class="review-buttons"><button class="button button-outline" type="button" data-review="false">Reject</button><button class="button button-approve" type="button" data-review="true">Approve answer</button></div></div>
   </article>`;
+}
+
+function renderDocument(document) {
+  const source = safeSourceLink(document.sourceUri);
+  const title = esc(document.title || "Untitled source");
+  const sourceMarkup = source ? `<a href="${esc(source)}" target="_blank" rel="noopener noreferrer">Open source</a>` : esc(document.sourceUri || "Uploaded file");
+  return `<article class="document-row" data-document-id="${esc(document.id)}">
+    <div class="document-main"><strong>${title}</strong><span>${sourceMarkup}</span><small>SHA-256 ${esc(document.checksum)} · Updated ${esc(new Date(document.updatedAt).toLocaleString())}</small></div>
+    <span class="document-chunks">${Number(document.chunkCount) || 0} chunks</span>
+    <button class="button button-outline document-delete" type="button" data-delete-document>Remove</button>
+  </article>`;
+}
+
+async function loadDocuments() {
+  $("documents-list").innerHTML = '<div class="loading-state">Loading tenant sources…</div>';
+  $("documents-empty").classList.add("hidden");
+  try {
+    const documents = await apiFetch("/api/documents");
+    const items = Array.isArray(documents) ? documents : [];
+    $("document-count").textContent = String(items.length);
+    $("document-count").classList.toggle("hidden", items.length === 0);
+    $("documents-total").textContent = String(items.length);
+    $("chunks-total").textContent = String(items.reduce((total, item) => total + (Number(item.chunkCount) || 0), 0));
+    $("documents-list").innerHTML = items.map(renderDocument).join("");
+    $("documents-empty").classList.toggle("hidden", items.length !== 0);
+  } catch (error) {
+    $("documents-list").innerHTML = "";
+    showError(error.message || "Could not load the document index.");
+  }
+}
+
+async function indexDocuments() {
+  const input = $("document-files");
+  if (!input.files.length) {
+    toast("Choose one or more files to index.", true);
+    return;
+  }
+  const button = $("index-documents-button");
+  button.disabled = true;
+  button.textContent = "Indexing…";
+  try {
+    const form = new FormData();
+    for (const file of input.files) form.append("files", file, file.name);
+    const result = await apiFetch("/api/documents", { method: "POST", body: form });
+    toast(`Indexed ${result.indexedCount} source${result.indexedCount === 1 ? "" : "s"}.`);
+    input.value = "";
+    $("document-file-label").textContent = "No files selected";
+    await loadDocuments();
+  } catch (error) {
+    toast(error.message || "The selected sources could not be indexed.", true);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Index selected";
+  }
+}
+
+async function reindexDocuments() {
+  const button = $("reindex-documents-button");
+  button.disabled = true;
+  button.textContent = "Reindexing…";
+  try {
+    const result = await apiFetch("/api/documents/reindex", { method: "POST" });
+    toast(`Reindexed ${result.indexedCount} source${result.indexedCount === 1 ? "" : "s"}.`);
+    await loadDocuments();
+  } catch (error) {
+    toast(error.message || "The sources could not be reindexed.", true);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Reindex all sources";
+  }
+}
+
+async function removeDocument(documentId, button) {
+  if (!window.confirm("Remove this source and all of its indexed chunks and vectors?")) return;
+  button.disabled = true;
+  try {
+    await apiFetch(`/api/documents/${encodeURIComponent(documentId)}`, { method: "DELETE" });
+    toast("Source and its indexed vectors were removed.");
+    await loadDocuments();
+  } catch (error) {
+    toast(error.message || "The source could not be removed.", true);
+    button.disabled = false;
+  }
 }
 
 async function loadReviews() {
@@ -310,17 +415,52 @@ async function loadReviews() {
   }
 }
 
-async function submitReview(queryId, approve, button) {
-  button.disabled = true;
+async function submitReview(card, approve) {
+  const queryId = card.dataset.queryId;
+  const rationale = card.querySelector("[data-rationale]").value.trim();
+  const buttons = card.querySelectorAll("[data-review]");
+  buttons.forEach((button) => { button.disabled = true; });
   try {
     await apiFetch(`/api/assistant/queries/${encodeURIComponent(queryId)}/review`, {
       method: "POST",
-      body: JSON.stringify({ approve })
+      body: JSON.stringify({ approve, rationale: rationale || null })
     });
     toast(approve ? "Answer approved and audit event recorded." : "Answer rejected and audit event recorded.");
     await loadReviews();
   } catch (error) {
     toast(error.message || "The review could not be recorded.", true);
+    buttons.forEach((button) => { button.disabled = false; });
+  }
+}
+
+async function loadHistory() {
+  const list = $("history-list");
+  $("history-empty").classList.add("hidden");
+  if (!state.account) {
+    list.replaceChildren();
+    $("history-empty").classList.remove("hidden");
+    return;
+  }
+  list.innerHTML = '<div class="loading-state">Loading your requests…</div>';
+  try {
+    const requests = await apiFetch("/api/assistant/queries");
+    list.innerHTML = requests.map((request) => `<button class="history-row" type="button" data-open-request="${esc(request.queryId)}"><span><strong>${esc(formatIntent(request.intent))}</strong><time datetime="${esc(request.createdAt)}">${esc(formatDate(request.createdAt))}</time></span>${renderStatus(request.status)}<span class="row-arrow" aria-hidden="true">›</span></button>`).join("");
+    $("history-empty").classList.toggle("hidden", requests.length > 0);
+  } catch (error) {
+    list.replaceChildren();
+    if (state.activeView === "history") showError(error.message || "Could not load your requests.");
+  }
+}
+
+async function openRequest(button) {
+  button.disabled = true;
+  try {
+    const answer = await apiFetch(`/api/assistant/queries/${encodeURIComponent(button.dataset.openRequest)}`);
+    showView("workspace");
+    renderAnswer(answer, true);
+  } catch (error) {
+    showError(error.message || "Could not open this request.");
+  } finally {
     button.disabled = false;
   }
 }
@@ -338,15 +478,37 @@ $("question-input").addEventListener("keydown", (event) => {
   }
 });
 document.querySelectorAll(".prompt-link").forEach((button) => button.addEventListener("click", () => {
+  showView("workspace");
   $("question-input").value = button.dataset.prompt || "";
   $("question-input").dispatchEvent(new Event("input"));
   $("question-input").focus();
 }));
+$("home-link").addEventListener("click", () => showView("workspace"));
+$("history-refresh").addEventListener("click", loadHistory);
+$("review-refresh").addEventListener("click", () => state.account ? loadReviews() : showError("Sign in as a reviewer to open the queue."));
+$("history-list").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-open-request]");
+  if (button) openRequest(button);
+});
+$("answer-panel").addEventListener("click", (event) => {
+  if (event.target.closest("[data-back-to-history]")) showView("history");
+});
 document.querySelectorAll(".nav-item").forEach((button) => button.addEventListener("click", () => showView(button.dataset.view)));
+$("document-files").addEventListener("change", (event) => {
+  const files = Array.from(event.target.files || []);
+  $("document-file-label").textContent = files.length ? `${files.length} file${files.length === 1 ? "" : "s"} selected` : "No files selected";
+});
+$("index-documents-button").addEventListener("click", indexDocuments);
+$("reindex-documents-button").addEventListener("click", reindexDocuments);
+$("documents-list").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-delete-document]");
+  const row = button?.closest("[data-document-id]");
+  if (button && row) removeDocument(row.dataset.documentId, button);
+});
 $("review-list").addEventListener("click", (event) => {
   const button = event.target.closest("button[data-review]");
   if (!button) return;
   const card = button.closest("[data-query-id]");
-  if (card) submitReview(card.dataset.queryId, button.dataset.review === "true", button);
+  if (card) submitReview(card, button.dataset.review === "true");
 });
 loadConfig();

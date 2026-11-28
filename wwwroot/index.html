@@ -3,108 +3,130 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#101c2b">
-  <meta name="description" content="Evidence-first banking knowledge assistant reference UI">
-  <title>Northstar | Knowledge intelligence</title>
+  <meta name="theme-color" content="#0c2525">
+  <meta name="description" content="Find and verify banking guidance with the Northstar knowledge desk.">
+  <title>Northstar | Banking knowledge desk</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/css/site.css">
+  <link rel="stylesheet" href="/css/documents.css">
   <script defer src="/js/app.bundle.js"></script>
 </head>
 <body>
+  <a class="skip-link" href="#main-area">Skip to content</a>
   <div class="app-shell">
-    <aside class="sidebar" aria-label="Primary navigation">
-      <a class="brand" href="#workspace" aria-label="Northstar home">
-        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
-        <span class="brand-copy"><strong>NORTHSTAR</strong><small>KNOWLEDGE INTELLIGENCE</small></span>
+    <aside class="sidebar">
+      <a class="brand" id="home-link" href="#workspace-view" aria-label="Northstar home">
+        <span class="brand-mark" aria-hidden="true">✦</span>
+        <span class="brand-copy"><strong>Northstar</strong><small>Banking knowledge</small></span>
       </a>
-
-      <div class="tenant-label"><span class="status-dot"></span><span>INTERNAL WORKSPACE</span></div>
-      <nav class="main-nav">
+      <p class="tenant-label">Workspace</p>
+      <nav class="main-nav" aria-label="Primary navigation">
         <button class="nav-item active" type="button" data-view="workspace" aria-current="page">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5zM8 8h8M8 12h8M8 16h4"/></svg>
-          <span>Knowledge desk</span><span class="nav-key">01</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 4 4"/></svg>
+          <span>Knowledge desk</span>
+        </button>
+        <button class="nav-item" type="button" data-view="history">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>
+          <span>My requests</span>
         </button>
         <button class="nav-item" type="button" data-view="reviews">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 19 6v5c0 4.5-2.8 7.7-7 10-4.2-2.3-7-5.5-7-10V6zM9 12l2 2 4-4"/></svg>
           <span>Review desk</span><span id="review-count" class="count-badge hidden">0</span>
         </button>
+        <button class="nav-item" type="button" data-view="documents">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h8l4 4v13H6zM14 3.5v4h4M9 12h6M9 16h6"/></svg>
+          <span>Documents</span><span id="document-count" class="count-badge hidden">0</span>
+        </button>
       </nav>
-
-      <div class="sidebar-divider"></div>
-      <p class="sidebar-caption">START WITH A QUESTION</p>
-      <div class="prompt-list">
-        <button class="prompt-link" type="button" data-prompt="What evidence is required for a sanctions-screening override?">Sanctions override evidence</button>
-        <button class="prompt-link" type="button" data-prompt="What is the escalation path when a payment reconciliation misses cutoff?">Payment cutoff escalation</button>
-        <button class="prompt-link" type="button" data-prompt="Which controls are relevant to a high-risk onboarding exception?">High-risk onboarding controls</button>
-      </div>
-
-      <div class="sidebar-spacer"></div>
       <div class="sidebar-assurance">
-        <div class="assurance-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 19 6v5c0 4.5-2.8 7.7-7 10-4.2-2.3-7-5.5-7-10V6zM9 12l2 2 4-4"/></svg></div>
-        <strong>Evidence before answers.</strong>
-        <p>Every response is grounded in sources you are authorized to access.</p>
+        <strong>Advisory use</strong>
+        <p>Verify critical guidance with the current source and its owner.</p>
       </div>
-      <div class="sidebar-footer"><span>REFERENCE EXPERIENCE</span><span class="version-tag">v0.1</span></div>
     </aside>
 
-    <main class="main-area">
+    <main class="main-area" id="main-area" tabindex="-1">
       <header class="topbar">
-        <div class="breadcrumb"><span>ASSISTANT</span><span class="crumb-separator">/</span><strong id="topbar-title">KNOWLEDGE DESK</strong></div>
+        <strong id="topbar-title">Knowledge desk</strong>
         <div class="topbar-actions">
-          <div class="connection-state"><span id="connection-dot" class="status-dot muted"></span><span id="connection-label">Checking services</span></div>
+          <div class="connection-state" role="status"><span id="connection-dot" class="status-dot muted"></span><span id="connection-label">Checking sign-in</span></div>
           <div id="identity-chip" class="identity-chip hidden"><span id="identity-avatar" class="avatar">?</span><span id="identity-name">Signed in</span></div>
           <button id="sign-in-button" class="button button-dark button-small" type="button">Sign in</button>
           <button id="sign-out-button" class="button button-quiet button-small hidden" type="button">Sign out</button>
         </div>
       </header>
+      <div id="error-banner" class="error-banner hidden" role="alert"></div>
 
-      <section id="workspace-view" class="view active-view">
+      <section id="workspace-view" class="view" aria-labelledby="workspace-heading">
         <div class="hero-heading">
-          <div>
-            <div class="eyebrow"><span class="eyebrow-line"></span> YOUR INTERNAL KNOWLEDGE, CONNECTED</div>
-            <h1>Clarity, with<br><span class="serif-accent">the evidence behind it.</span></h1>
-            <p class="hero-description">Ask across policies, procedures, risk guidance and regulatory material. Get a grounded answer with its sources—not a guess.</p>
+          <div class="hero-copy">
+            <span id="model-label" class="model-label">Knowledge assistant</span>
+            <h1 id="workspace-heading">Find banking guidance.</h1>
+            <p class="hero-description">Ask about policies, procedures, and regulations. See the source text behind each answer.</p>
           </div>
-          <div class="hero-orbit" aria-hidden="true"><div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="orbit-core"><span>N</span></div><i class="orbit-node node-one"></i><i class="orbit-node node-two"></i><i class="orbit-node node-three"></i></div>
+          <div class="hero-detail" aria-hidden="true"><span>✦</span></div>
         </div>
-
         <div id="setup-banner" class="notice-banner hidden" role="status">
-          <div class="notice-symbol">i</div>
-          <div><strong>Connect your organization to get started</strong><p id="setup-message">Microsoft Entra sign-in is not configured for this application.</p></div>
+          <div class="notice-symbol" aria-hidden="true">i</div>
+          <div><strong>Connect your organization to get started</strong><p id="setup-message"></p></div>
         </div>
 
         <section class="question-card" aria-labelledby="question-title">
-          <div class="question-card-top"><div><span class="section-kicker">KNOWLEDGE QUERY</span><h2 id="question-title">What would you like to understand?</h2></div><span class="secure-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10V7a6 6 0 0 1 12 0v3M5 10h14v11H5zM12 14v3"/></svg> PRIVATE BY DESIGN</span></div>
-          <label class="visually-hidden" for="question-input">Ask a question about an internal policy or procedure</label>
-          <textarea id="question-input" maxlength="4000" rows="3" placeholder="For example: What approvals and evidence are required for a sanctions-screening override?" spellcheck="true"></textarea>
-          <div class="question-card-bottom"><div class="input-hint"><span class="keyboard-key">↵</span> <span>Ask</span><span class="hint-divider">·</span><span>Shift + Enter for a new line</span><span id="question-length" class="char-count">0 / 4000</span></div><button id="ask-button" class="button button-accent" type="button"><span>Find an answer</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button></div>
-        </section>
-
-        <div id="error-banner" class="error-banner hidden" role="alert"></div>
-        <section id="answer-panel" class="answer-panel hidden" aria-live="polite"></section>
-
-        <section id="welcome-panel" class="welcome-grid">
-          <div class="welcome-copy"><span class="section-kicker">BUILT FOR COMPLEX QUESTIONS</span><h2>One question.<br><span class="serif-accent">Multiple perspectives.</span></h2><p>A coordinated workflow examines intent, retrieves authorized evidence, checks compliance and operational risk, then assembles a cited response.</p></div>
-          <div class="workflow-preview" aria-label="Assistant workflow">
-            <div class="workflow-step"><span class="step-number">01</span><span class="step-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4 4M8 11h6M11 8v6"/></svg></span><span><strong>Understand</strong><small>Intent &amp; impact</small></span></div>
-            <div class="workflow-connector"></div>
-            <div class="workflow-step"><span class="step-number">02</span><span class="step-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5zM8 8h8M8 12h8M8 16h5"/></svg></span><span><strong>Retrieve</strong><small>Hybrid &amp; permission-aware</small></span></div>
-            <div class="workflow-connector"></div>
-            <div class="workflow-branches"><div class="workflow-step"><span class="step-number">03</span><span class="step-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 19 6v5c0 4.5-2.8 7.7-7 10-4.2-2.3-7-5.5-7-10V6zM9 12h6M12 9v6"/></svg></span><span><strong>Assess</strong><small>Compliance + risk</small></span></div></div>
-            <div class="workflow-connector"></div>
-            <div class="workflow-step"><span class="step-number">04</span><span class="step-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg></span><span><strong>Ground</strong><small>Summary + citations</small></span></div>
-            <div class="workflow-connector"></div>
-            <div class="workflow-step"><span class="step-number">05</span><span class="step-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 19 6v5c0 4.5-2.8 7.7-7 10-4.2-2.3-7-5.5-7-10V6zM9 12l2 2 4-4"/></svg></span><span><strong>Review</strong><small>Human when it matters</small></span></div>
+          <h2 id="question-title">Ask a question</h2>
+          <label class="visually-hidden" for="question-input">Question about banking guidance</label>
+          <textarea id="question-input" maxlength="4000" rows="3" placeholder="What does 12 CFR § 1.2 define as an investment security?" spellcheck="true"></textarea>
+          <div class="question-card-bottom">
+            <span class="input-hint"><kbd>Enter</kbd> to ask <span class="hint-divider">·</span> <kbd>Shift</kbd> + <kbd>Enter</kbd> for a new line</span>
+            <span id="question-length" class="char-count">0 / 4000</span>
+            <button id="ask-button" class="button button-accent" type="button">Find an answer <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
           </div>
         </section>
-        <footer class="page-footnote"><span>ADVISORY KNOWLEDGE SUPPORT</span><span>Always verify critical decisions with the current source policy and its owner.</span></footer>
+
+        <section id="answer-panel" class="answer-panel hidden" aria-live="polite"></section>
+        <section id="welcome-panel" class="starter-examples" aria-labelledby="examples-heading">
+          <h2 id="examples-heading">Try the starter corpus</h2>
+          <div class="prompt-list">
+            <button class="prompt-link" type="button" data-prompt="What is an investment security under 12 CFR section 1.2?"><strong>Investment securities</strong><small>12 CFR § 1.2</small><span aria-hidden="true">↗</span></button>
+            <button class="prompt-link" type="button" data-prompt="What are the minimum capital requirements under 12 CFR section 3.10?"><strong>Capital requirements</strong><small>12 CFR § 3.10</small><span aria-hidden="true">↗</span></button>
+            <button class="prompt-link" type="button" data-prompt="What records must a national bank maintain for fiduciary activities under 12 CFR section 9.8?"><strong>Fiduciary records</strong><small>12 CFR § 9.8</small><span aria-hidden="true">↗</span></button>
+          </div>
+        </section>
+      </section>
+
+      <section id="history-view" class="view hidden" aria-labelledby="history-heading">
+        <div class="page-heading">
+          <div><h1 id="history-heading">My requests</h1><p>Open a recent answer or see its latest review decision.</p></div>
+          <button id="history-refresh" class="button button-outline" type="button">Refresh</button>
+        </div>
+        <div id="history-empty" class="empty-state hidden"><h2>No requests to display</h2><p>Sign in and ask a question to start your history.</p></div>
+        <div id="history-list" class="history-list" aria-live="polite"></div>
       </section>
 
       <section id="reviews-view" class="view hidden" aria-labelledby="reviews-heading">
-        <div class="page-heading"><div class="eyebrow"><span class="eyebrow-line"></span> HUMAN-IN-THE-LOOP</div><h1 id="reviews-heading">The review desk.</h1><p>Review evidence-backed answers that need a second set of eyes. Your own submissions are excluded.</p></div>
-        <div id="review-empty" class="empty-state hidden"><div class="empty-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 9.5 17 19 7"/></svg></div><h2>All clear.</h2><p>No pending answers are waiting for your review.</p></div>
-        <div id="review-list" class="review-list"></div>
+        <div class="page-heading">
+          <div><h1 id="reviews-heading">Review desk</h1><p>Check the evidence and record a decision for another requester.</p></div>
+          <button id="review-refresh" class="button button-outline" type="button">Refresh</button>
+        </div>
+        <div id="review-empty" class="empty-state hidden"><h2>No pending reviews</h2><p>New requests will appear here when they need your review.</p></div>
+        <div id="review-list" class="review-list" aria-live="polite"></div>
       </section>
 
+      <section id="documents-view" class="view hidden" aria-labelledby="documents-heading">
+        <div class="page-heading"><div><h1 id="documents-heading">Documents</h1><p>Manage the sources this workspace can search.</p></div></div>
+        <section class="document-upload" aria-label="Upload and index documents">
+          <div class="document-upload-copy"><h2>Add source documents</h2><p>Index XML, TXT, or Markdown files. Upload the original eCFR XML for section-level citations.</p></div>
+          <label class="file-picker" for="document-files"><span>Choose files</span><small id="document-file-label">No files selected</small></label>
+          <input id="document-files" type="file" accept=".xml,.txt,.md" multiple>
+          <button id="index-documents-button" class="button button-accent" type="button">Index selected</button>
+        </section>
+        <section class="document-summary" aria-label="Index summary">
+          <div><span class="section-kicker">Sources</span><strong id="documents-total">0</strong></div>
+          <div><span class="section-kicker">Indexed chunks</span><strong id="chunks-total">0</strong></div>
+          <button id="reindex-documents-button" class="button button-outline" type="button">Reindex all sources</button>
+        </section>
+        <div id="documents-empty" class="empty-state hidden"><h2>No indexed sources</h2><p>Choose the downloaded eCFR XML files and select Index selected.</p></div>
+        <div id="documents-list" class="documents-list" aria-live="polite"></div>
+        <p class="documents-footnote">This demo shares indexed sources with users and reviewers in the same tenant.</p>
+      </section>
       <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
     </main>
   </div>

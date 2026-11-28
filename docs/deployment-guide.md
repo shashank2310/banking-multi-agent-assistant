@@ -7,8 +7,8 @@ This guide configures the sample; it does not provision Azure resources. Choose 
 - .NET 10 SDK for local development; Docker and Docker Compose for the local PostgreSQL/container example.
 - An Entra tenant and API application registration configured to validate access tokens for this API.
 - Ollama for local chat and embedding development by default, or Azure OpenAI chat/embedding deployments accessible to the application identity.
-- Azure AI Search service and index, accessible to the application identity.
-- PostgreSQL database accessible to the application identity.
+- PostgreSQL database for local hybrid retrieval and audit state.
+- Azure AI Search service/index only if selecting the optional `AzureAISearch` retrieval provider.
 
 Model/deployment names are intentionally not hardcoded. Select models and regional deployments that are approved, available, fit your data residency rules, and match the embedding-vector dimensions configured in the Search index.
 
@@ -25,11 +25,13 @@ For local-only development before Entra setup, an explicit synthetic identity ca
 
 Do not use a client secret for API callers. Use managed identity/workload identity for the API's Azure service-to-service access.
 
-## 3. Configure and populate Azure AI Search
+## 3. Configure retrieval and document ingestion
 
-Create an index matching the fields in `docs/architecture.md` and the implementation: `id`, `title`, `content`, `sourceUri` (or `source`), `section`, `tenantId`, `allowedRoles`, and the configured vector field (default `contentVector`). Ensure field names, filterability, vector profile, vector dimensions, and embedding model agree. The implementation uses one full-text query and one vector query; Azure AI Search fuses hybrid results.
+Local retrieval defaults to `Assistant:RetrievalProvider=PostgreSql`. PostgreSQL stores `knowledge_documents`, `knowledge_chunks`, and vectors in `REAL[]`; the application combines cosine similarity with PostgreSQL full-text rank. The local top-K default is five to fit the default Ollama model context; adjust only after validating latency and grounded-answer quality. The Documents menu and `/api/documents` endpoints support reviewer-authorized batch ingestion, reindex, listing, and deletion. The API accepts XML, TXT, and Markdown files up to 15 MB each (100 files per batch). Reuploading a source with the same tenant-scoped source URI replaces its content and chunks; SHA-256 checksums identify content changes. Reindex replaces all chunks/vectors transactionally.
 
-A trusted ingestion pipeline is required to:
+To use Azure AI Search, set `Assistant:RetrievalProvider=AzureAISearch` and configure an index matching `id`, `title`, `content`, `sourceUri` (or `source`), `section`, `tenantId`, `allowedRoles`, and the configured vector field (default `contentVector`). Ensure filterability, vector profile, dimensions, and embedding model agree. The implementation sends full-text and vector queries with mandatory tenant/role filters.
+
+A production trusted ingestion and governance pipeline is still required to:
 
 - Ingest approved, versioned policies, procedures, circulars, risk documents, and internal knowledge records.
 - Normalize documents into bounded, citable chunks and retain source identifiers, effective dates, versions, and section metadata.
@@ -37,7 +39,7 @@ A trusted ingestion pipeline is required to:
 - Populate `tenantId` and `allowedRoles` from authoritative access governance metadata, not from document text or user input.
 - Remove or invalidate obsolete/revoked material according to the source system's lifecycle and records-retention rules.
 
-This ingestion pipeline, index provisioning, ACL synchronization, and index maintenance are not included in this repository. Before enabling retrieval, test that callers cannot retrieve another tenant's or unauthorized role's documents—including through vector search.
+The local prototype implements ingestion and tenant/role filtering, but does not synchronize fine-grained ACLs from a trusted source system or manage regulatory approval/version lifecycle. Before production, test cross-tenant and unauthorized-role retrieval for both lexical and vector paths.
 
 ## 4. Configure the AI provider
 
@@ -50,13 +52,15 @@ ollama pull nomic-embed-text
 
 When running the API directly on the host, `Assistant:OllamaEndpoint` defaults to `http://localhost:11434`. Compose runs an Ollama service at `http://ollama:11434`; after starting Compose, pull models with `docker compose exec ollama ollama pull qwen3:1.7b` and `docker compose exec ollama ollama pull nomic-embed-text`. These models are downloaded separately from the container image and retained in the `ollama-data` volume. Local inference needs adequate memory/compute; model performance and quality vary.
 
-Ollama is used for both chat and query embeddings. The default `nomic-embed-text` embedding has 768 dimensions; configure the Azure AI Search vector field for that dimension and use the same embedding model when indexing documents. Changing the embedding model requires re-embedding indexed content.
+Ollama is used for chat and document/query embeddings. `nomic-embed-text` produces 768-dimensional vectors in the default configuration. PostgreSQL stores vectors in `REAL[]`; changing the embedding model requires reindexing all sources. When using Azure AI Search, configure its vector field to the model's dimensions and use the same model for ingestion and queries.
 
-To switch to Azure OpenAI, set `Assistant:AiProvider` to `AzureOpenAI` and configure `Assistant:AzureOpenAIEndpoint`, `Assistant:ChatDeployment`, and `Assistant:EmbeddingDeployment`. Semantic Kernel handles chat completion and the Azure OpenAI SDK handles embeddings. `DefaultAzureCredential` authenticates Azure calls; no Azure API key is required or checked in. Search remains an Azure dependency whichever model provider is selected.
+To switch to Azure OpenAI, set `Assistant:AiProvider` to `AzureOpenAI` and configure the endpoint and deployments. To switch retrieval independently, set `Assistant:RetrievalProvider` to `AzureAISearch` and configure the Search endpoint, index, vector field, and ACL fields. `DefaultAzureCredential` authenticates Azure calls; no Azure API key is required or checked in.
+
+For the OpenAI API, configure `Assistant:OpenAIChatModel`, `Assistant:OpenAIEmbeddingModel`, and the server-side secret `Assistant:OpenAIApiKey`, then set `Assistant:AiProvider=OpenAI`. Leave `Assistant:AiProvider=Ollama` to keep OpenAI inactive. OpenAI receives the inputs required for chat and embeddings when selected. Reindex the corpus after a provider or embedding model change, including switches between models with the same vector dimension.
 
 ## 5. Configure PostgreSQL
 
-Apply `database/schema.pgsql` as a controlled migration using a migration identity. The runtime account needs only the required query-state `SELECT`/`INSERT`/`UPDATE` permissions and audit-event `INSERT` permission. Validate the deployment's PostgreSQL version, TLS configuration, backup/restore, retention, and audit immutability controls. Do not run the local Compose database or its example user/password pattern in production.
+Apply `database/schema.pgsql` as a controlled migration using a migration identity, including on existing volumes upgrading to this version. Automatic knowledge schema updates run only in Development. For section-level citations on previously indexed eCFR documents, reupload the original XML because older installations stored only flattened text. Grant only required query-state and document CRUD permissions, and audit-event inserts. Validate PostgreSQL version, TLS, backup/restore, retention, and audit immutability controls. Do not run the local Compose database or its example user/password pattern in production.
 
 Set `Assistant:PostgreSqlConnectionString` through a secure secret provider or workload identity where supported. Do not include production credentials in `.env`, source, logs, images, CI variables, or screenshots. Raw questions and reviewer comments are not stored in audit events; query result state contains the user-visible answer and citations, so apply approved data retention and access controls to it.
 
@@ -70,9 +74,9 @@ dotnet user-secrets set "Assistant:AiProvider" "Ollama"
 dotnet user-secrets set "Assistant:OllamaEndpoint" "http://localhost:11434"
 dotnet user-secrets set "Assistant:OllamaChatModel" "qwen3:1.7b"
 dotnet user-secrets set "Assistant:OllamaEmbeddingModel" "nomic-embed-text"
-dotnet user-secrets set "Assistant:SearchEndpoint" "https://<search-service>.search.windows.net"
-dotnet user-secrets set "Assistant:SearchIndex" "<index-name>"
+dotnet user-secrets set "Assistant:RetrievalProvider" "PostgreSql"
 dotnet user-secrets set "Assistant:PostgreSqlConnectionString" "<local-or-development-connection-string>"
+.\scripts\download-ecfr-corpus.ps1
 npm ci
 npm run build
 dotnet run
@@ -86,7 +90,9 @@ For local PostgreSQL only, copy `.env.example` to `.env`, replace the placeholde
 
 Build with `docker build -t banking-assistant:local .`. The image runs as a non-root user and listens on port 8080. For a real deployment, use an orchestrator that provides workload identity, private DNS/networking, secret references, health probes, resource limits, image scanning/signing, and approved policy enforcement. The Compose file is for local development, not a production topology; it includes a local database and `SSL Mode=Disable` for the private Compose network.
 
-The API requires valid Entra settings, Azure AI Search, the selected AI provider, and PostgreSQL before query requests can succeed. `/health/live` only confirms that the process is alive; it does not check downstream dependencies or indicate production readiness.
+The API requires valid Entra settings (or the explicit local Development identity), the selected AI provider, PostgreSQL, and an indexed corpus before grounded answers can be returned. Azure AI Search is required only when selected. `/health/live` confirms process liveness. `/health/ready` checks the database schema and installed Ollama models when selected. Verify cloud dependencies and an indexed sample with a pilot smoke test.
+
+For a two-account pilot, assign `Assistant.User` to the requester and `Assistant.Reviewer` to a distinct account in the same tenant. Ask a high-impact question, open the Review Desk from the reviewer account, decide with a rationale, then reopen the answer from **My requests** as the requester. The fixed local Development identity can exercise Q&A and document management. Set `ASSISTANT_TEST_OLLAMA_ENDPOINT` and `ASSISTANT_TEST_POSTGRES` before running `dotnet test` to enable the optional local service tests. The PostgreSQL test uses a temporary isolated schema.
 
 ## 8. Production readiness still required
 

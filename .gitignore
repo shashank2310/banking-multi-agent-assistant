@@ -1,5 +1,7 @@
 bin/
 obj/
+artifacts/
+session-state/
 .vs/
 .env
 .env.*
@@ -14,3 +16,4 @@ appsettings.*.secrets.json
 *.key
 node_modules/
 wwwroot/js/app.bundle.js
+data/public-corpus/

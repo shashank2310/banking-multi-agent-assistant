@@ -52,6 +52,7 @@ public interface IAuditRepository
 {
     Task SaveQueryAsync(AssistantIdentity owner, AssistantAnswer answer, CancellationToken cancellationToken);
     Task<AssistantAnswer?> GetQueryAsync(Guid queryId, AssistantIdentity identity, CancellationToken cancellationToken);
+    Task<IReadOnlyList<QuerySummary>> ListQueriesAsync(AssistantIdentity identity, CancellationToken cancellationToken);
     Task<IReadOnlyList<AssistantAnswer>> ListPendingReviewsAsync(AssistantIdentity reviewer, CancellationToken cancellationToken);
-    Task<bool> ReviewQueryAsync(Guid queryId, AssistantIdentity reviewer, bool approve, CancellationToken cancellationToken);
+    Task<bool> ReviewQueryAsync(Guid queryId, AssistantIdentity reviewer, bool approve, string? rationale, CancellationToken cancellationToken);
 }

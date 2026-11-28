@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-	[string]$AsOfDate = "2026-11-19",
+	[string]$AsOfDate = "",
 	[string]$OutputDirectory = "data\public-corpus"
 )
 
@@ -11,6 +11,28 @@ $parts = @(
 
 $destination = Join-Path $PSScriptRoot "..\$OutputDirectory"
 New-Item -ItemType Directory -Path $destination -Force | Out-Null
+
+if ([string]::IsNullOrWhiteSpace($AsOfDate)) {
+	$candidateDate = (Get-Date).Date
+	$probePath = Join-Path $env:TEMP "ecfr-title-12-date-probe.xml"
+	$foundDate = $false
+	for ($attempt = 0; $attempt -lt 31; $attempt++) {
+		$candidate = $candidateDate.ToString("yyyy-MM-dd")
+		$probeUri = "https://www.ecfr.gov/api/versioner/v1/full/$candidate/title-12.xml?part=1"
+		$status = & curl.exe --noproxy "*" --compressed -sS -H "Accept-Encoding: gzip, deflate" -o $probePath -w "%{http_code}" --max-time 60 $probeUri
+		if ($LASTEXITCODE -eq 0 -and $status -eq "200") {
+			$AsOfDate = $candidate
+			$foundDate = $true
+			break
+		}
+		if ($status -ne "404") {
+			throw "Could not determine the latest eCFR issue date (HTTP $status)."
+		}
+		$candidateDate = $candidateDate.AddDays(-1)
+	}
+	Remove-Item -LiteralPath $probePath -Force -ErrorAction SilentlyContinue
+	if (-not $foundDate) { throw "No eCFR Title 12 issue date was found in the last 31 days." }
+}
 
 foreach ($part in $parts) {
 	$path = Join-Path $destination "title-12-part-$part.xml"

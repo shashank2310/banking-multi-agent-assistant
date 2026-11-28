@@ -10,11 +10,17 @@ services:
       AzureAd__Instance: https://login.microsoftonline.com/
       AzureAd__TenantId: ${AZUREAD_TENANT_ID:-}
       AzureAd__ClientId: ${AZUREAD_CLIENT_ID:-}
+      AzureAd__UiClientId: ${AZUREAD_UI_CLIENT_ID:-}
+      AzureAd__UiApiScope: ${AZUREAD_UI_API_SCOPE:-}
       Assistant__PostgreSqlConnectionString: Host=postgres;Port=5432;Database=${POSTGRES_DB:-banking_assistant};Username=${POSTGRES_USER:-assistant_app};Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env};SSL Mode=Disable
       Assistant__AiProvider: ${AI_PROVIDER:-Ollama}
+      Assistant__RetrievalProvider: ${RETRIEVAL_PROVIDER:-PostgreSql}
       Assistant__OllamaEndpoint: ${OLLAMA_ENDPOINT:-http://ollama:11434}
       Assistant__OllamaChatModel: ${OLLAMA_CHAT_MODEL:-qwen3:1.7b}
       Assistant__OllamaEmbeddingModel: ${OLLAMA_EMBEDDING_MODEL:-nomic-embed-text}
+      Assistant__OpenAIApiKey: ${OPENAI_API_KEY:-}
+      Assistant__OpenAIChatModel: ${OPENAI_CHAT_MODEL:-}
+      Assistant__OpenAIEmbeddingModel: ${OPENAI_EMBEDDING_MODEL:-}
       Assistant__AzureOpenAIEndpoint: ${AZURE_OPENAI_ENDPOINT:-}
       Assistant__ChatDeployment: ${AZURE_OPENAI_CHAT_DEPLOYMENT:-}
       Assistant__EmbeddingDeployment: ${AZURE_OPENAI_EMBEDDING_DEPLOYMENT:-}

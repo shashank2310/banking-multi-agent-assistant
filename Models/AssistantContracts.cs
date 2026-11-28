@@ -6,7 +6,9 @@ namespace Banking_Multi_Agent_Assistant.Models;
 public sealed record AskRequest(
     [Required, StringLength(4000, MinimumLength = 5)] string Question);
 
-public sealed record ReviewRequest([Required] bool? Approve);
+public sealed record ReviewRequest([Required] bool? Approve, [StringLength(1000)] string? Rationale = null);
+
+public sealed record QuerySummary(Guid QueryId, string Intent, string Status, DateTimeOffset CreatedAt);
 
 public sealed record Citation(
     string Reference,
@@ -14,7 +16,9 @@ public sealed record Citation(
     string Title,
     string Source,
     string? Section,
-    double SearchScore);
+    double SearchScore,
+    string? Excerpt = null,
+    string? SourceVersion = null);
 
 public sealed record AssistantAnswer(
     Guid QueryId,
@@ -29,7 +33,9 @@ public sealed record AssistantAnswer(
     string[] Topics,
     AgentFinding ComplianceAssessment,
     AgentFinding RiskAssessment,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    string? ReviewRationale = null,
+    DateTimeOffset? ReviewedAt = null);
 
 public sealed record QueryAnalysis(string Intent, string[] Topics, bool HighImpact);
 
@@ -41,7 +47,9 @@ public sealed record RetrievedDocument(
     string Content,
     string Source,
     string? Section,
-    double SearchScore);
+    double SearchScore,
+    string? SourceVersion = null,
+    double? Relevance = null);
 
 public sealed record AssistantIdentity(string UserId, string TenantId, string[] Roles)
 {
