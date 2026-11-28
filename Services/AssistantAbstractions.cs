@@ -40,7 +40,8 @@ public interface ISummarizationAgent
 
 public interface IAssistantOrchestrator
 {
-    Task<AssistantAnswer> AskAsync(string question, ClaimsPrincipal principal, CancellationToken cancellationToken);
+    Task<AssistantAnswer> AskAsync(string question, ClaimsPrincipal principal, CancellationToken cancellationToken,
+        Action<AgentStep>? reportStep = null);
 }
 
 public interface IAuditAgent

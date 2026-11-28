@@ -39,7 +39,8 @@ public sealed class PostgresAuditRepository(NpgsqlDataSource? dataSource) : IAud
             answer.RequiresHumanReview,
             answer.ReviewReason,
             answer.Status,
-            AgentNames = new[] { "query-understanding", "retrieval", "compliance", "risk", "summarization", "audit" },
+            AgentNames = answer.AgentRun?.Steps.Where(step => step.Status != "Skipped" && step.Name != "review-policy")
+                .Select(step => step.Name).ToArray() ?? [],
             CitationIds = answer.Citations.Select(citation => citation.DocumentId).ToArray()
         }, cancellationToken);
 

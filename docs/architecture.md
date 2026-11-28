@@ -38,9 +38,17 @@ flowchart LR
 
 ## Agent communication and orchestration
 
-The orchestrator owns the typed workflow and trace/correlation context. It invokes query understanding first, then performs hybrid retrieval under the caller's tenant and role ACLs. If no authorized evidence is returned, the flow abstains, sets confidence to zero, requires review, and does not ask a model to invent an answer. Otherwise, Compliance and Risk assessments run concurrently over the same bounded evidence set; the summarizer then receives the query classification, findings, and cited documents. A deterministic policy gate sets review status for high-impact intent, any compliance/risk flags, insufficient evidence confidence, or no evidence. The API persists the result and audit event before returning it.
+The orchestrator owns the typed workflow and trace/correlation context. Query understanding and hybrid retrieval are dispatched concurrently because retrieval uses the original question and the caller's tenant and roles. If no authorized evidence is returned, the flow abstains, sets confidence to zero, requires review, and skips the assessment and summary model calls. With Ollama, one model call returns separate compliance and risk findings and a cited draft from bounded excerpts. With the cloud providers, compliance and risk assessments run concurrently and the summarizer receives their findings. A deterministic policy gate sets review status for high-impact intent, concern flags, insufficient evidence confidence, or no evidence. The API persists the result and audit event before returning it.
 
 Agents return typed, bounded outputs. Documents and user text are passed as serialized data and explicitly treated as untrusted instructions. No agent can call arbitrary tools. Keep prompt templates versioned and evaluate them against approved banking test sets before release. Do not retain chain-of-thought; the audit event contains operational metadata, citation IDs, confidence, and review outcomes only.
+
+**Agent activity** opens under each new answer and is available when the answer is reopened from My Requests or the Review Desk. It shows the configured providers, measured step durations, retrieved excerpt count, evidence assessments, review decision, and successful audit recording. Ollama's evidence phase is labeled as a shared call and its output is split into the three displayed steps. With no authorized evidence, both assessments and summarization are shown as skipped. The timeline records workflow events and uses the answer's published findings for display.
+
+The dashboard first shows **Live agent activity** using the authenticated `POST /api/assistant/queries/stream` endpoint. It reads newline-delimited JSON events as steps start, finish, or are skipped. A final answer event follows the committed audit write. The original JSON endpoint remains available for API callers. Both query endpoints use `Assistant:QueryTimeoutSeconds` (75 seconds by default). The dashboard can stop a run by closing its stream.
+
+The shared Ollama evidence call has a 25-second budget. If it reaches that budget or returns an incomplete response, the result retains the retrieved excerpts, marks the unfinished steps, and requires independent review.
+
+For explicit Title 12 section citations, PostgreSQL searches the cited parts under the same access and similarity filters. It prioritizes the top excerpt per exact section. Older indexes can still return relevant excerpts from the same part. The general hybrid search is available as a fallback when the narrower search yields no evidence.
 
 The evidence score reflects the strongest PostgreSQL cosine similarity among accepted results. PostgreSQL first filters chunks by tenant, role, embedding profile, and the configured cosine floor. Azure AI Search rank cannot be compared directly with this similarity, so its answers require review under the default policy. Calibrate similarity and review thresholds using an approved evaluation set before relying on them for a pilot.
 
@@ -64,29 +72,37 @@ sequenceDiagram
 	E->>A: POST /api/assistant/queries + bearer token
 	A->>A: Validate tenant, subject, Assistant.User role
 	A->>O: Question + validated identity
-	O->>Q: Classify intent and impact
-	Q->>M: Semantic Kernel chat completion
-	M-->>Q: Typed classification
-	O->>R: Question + tenant + roles
-	R->>M: Generate query embedding
-	M-->>R: Query vector
-	R->>X: Hybrid query with mandatory tenant/role filters
-	X-->>R: Authorized evidence and ranked citations
+	par query understanding
+		O->>Q: Classify intent and impact
+		Q->>M: Semantic Kernel chat completion
+		M-->>Q: Typed classification
+	and evidence retrieval
+		O->>R: Question + tenant + roles
+		R->>M: Generate query embedding
+		M-->>R: Query vector
+		R->>X: Hybrid query with mandatory tenant/role filters
+		X-->>R: Authorized evidence and ranked citations
+	end
 	alt no authorized evidence
 		O->>O: Abstain; confidence 0; require human review
 	else evidence available
-		par compliance review
-			O->>C: Check policy/regulatory evidence
-			C->>M: Grounded compliance prompt
-			M-->>C: Findings and flags
-		and operational risk review
-			O->>RK: Check operational-risk evidence
-			RK->>M: Grounded risk prompt
-			M-->>RK: Findings and flags
+		alt Ollama
+			O->>M: Question and bounded excerpts
+			M-->>O: Compliance finding, risk finding, cited draft
+		else cloud provider
+			par compliance review
+				O->>C: Check policy/regulatory evidence
+				C->>M: Grounded compliance prompt
+				M-->>C: Findings and flags
+			and operational risk review
+				O->>RK: Check operational-risk evidence
+				RK->>M: Grounded risk prompt
+				M-->>RK: Findings and flags
+			end
+			O->>S: Question + findings + source evidence
+			S->>M: Citation-constrained summary prompt
+			M-->>S: Advisory answer with citation markers
 		end
-		O->>S: Question + findings + source evidence
-		S->>M: Citation-constrained summary prompt
-		M-->>S: Advisory answer with citation markers
 	end
 	O->>AU: Record intent, review reason, confidence, citation IDs
 	AU->>P: Persist result and append-only event in one transaction

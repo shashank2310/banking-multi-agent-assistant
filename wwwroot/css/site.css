@@ -141,6 +141,40 @@ kbd { padding: 1px 4px; border: 1px solid var(--line); border-radius: 4px; font:
 .assessment-card { padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: #f8faf7; min-width: 0; }
 .assessment-label, .section-kicker { color: var(--muted); font-weight: 650; font-size: 12px; }
 .assessment-card p { margin: 4px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+.agent-activity { margin: 0 22px 16px; border: 1px solid var(--line); border-radius: 12px; background: #f7faf6; }
+.agent-activity summary { display: list-item; padding: 11px 14px; color: var(--accent); cursor: pointer; }
+.agent-activity summary span { margin-left: 8px; color: var(--muted); font-size: 12px; }
+.agent-steps { list-style: none; margin: 0 13px 13px; padding: 0 0 0 12px; display: grid; gap: 9px; border-left: 2px solid #d1e0d5; }
+.agent-steps > li { position: relative; min-width: 0; }
+.agent-steps > li::before { position: absolute; content: ""; top: 17px; left: -17px; width: 8px; height: 8px; border-radius: 50%; background: #689582; }
+.agent-step { padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+.agent-step-heading { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; }
+.agent-step-heading span { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.agent-step p { margin: 4px 0 0; color: var(--ink); font-size: 13px; overflow-wrap: anywhere; }
+.agent-status { display: inline-block; margin-top: 3px; padding: 1px 7px; border-radius: 12px; background: #e2f0e5; color: #275442; font-size: 11px; font-weight: 650; }
+.agent-status.skipped { background: #ecf0ed; color: #4a5c55; }
+.agent-status.noevidence, .agent-status.abstained, .agent-status.reviewrequired, .agent-status.timedout, .agent-status.incomplete { background: #fcf0d5; color: #74501a; }
+.agent-status.waiting, .agent-status.stopped { background: #ecf0ed; color: #4a5c55; }
+.agent-status.running { background: #d6eddf; color: #155943; }
+.agent-status.failed { background: #ffe8e1; color: #8b312c; }
+.live-agent-panel { margin-top: 18px; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow); scroll-margin-top: 14px; }
+.live-agent-heading { display: flex; align-items: start; gap: 10px; }
+.live-agent-heading > div { flex: 1; min-width: 0; }
+.live-agent-heading h2 { margin: 0; font-size: 17px; }
+.live-agent-heading p { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
+.live-agent-elapsed, .live-step-time { color: var(--muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.live-agent-elapsed { padding: 9px 0; }
+.live-agent-steps { display: grid; gap: 6px; margin: 12px 0 0; padding: 0; list-style: none; }
+.live-agent-step { display: grid; grid-template-columns: minmax(0, 1fr) auto 45px; gap: 8px; align-items: center; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; }
+.live-agent-step.running { border-color: #93b5a5; background: #f0f8f2; }
+.live-agent-step strong { font-size: 13px; }
+.live-agent-step p { margin: 1px 0 0; color: var(--muted); font-size: 12px; }
+.live-agent-step .agent-status { margin: 0; }
+.live-step-time { text-align: right; }
+.agent-phase { padding: 8px; border: 1px solid #dce7de; border-radius: 8px; background: #edf5ed; }
+.agent-phase-heading { margin: 0 2px 6px; color: #39594c; font-size: 12px; font-weight: 650; }
+.agent-branch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+.review-card .agent-activity { margin: 14px 0 0; }
 .confidence-row { display: flex; align-items: center; gap: 12px; padding: 12px 22px 2px; border-top: 1px solid var(--line); font-size: 13px; }
 .confidence-row meter { width: min(158px, 34%); height: 14px; accent-color: var(--accent); }
 .confidence-method { margin: 0; padding: 0 22px 12px; color: var(--muted); font-size: 12px; }
@@ -202,9 +236,12 @@ kbd { padding: 1px 4px; border: 1px solid var(--line); border-radius: 4px; font:
   .answer-head, .answer-content, .citation-list, .answer-bottom { padding-inline: 14px; }
   .review-reason, .review-decision, .answer-advisory { margin-inline: 14px; }
   .answer-bottom { grid-template-columns: 1fr; }
+  .agent-activity { margin-inline: 14px; }
+  .agent-branch { grid-template-columns: 1fr; }
   .toast-region { inset-inline: 12px; bottom: 12px; }
 }
 @media (max-width: 420px) {
+  .live-agent-step { grid-template-columns: minmax(0, 1fr) auto 34px; gap: 5px; }
   #identity-name { display: none; }
   .connection-state { font-size: 11px; }
   .history-row { padding-inline: 11px; gap: 7px; }

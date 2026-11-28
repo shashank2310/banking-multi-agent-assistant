@@ -6,6 +6,7 @@ const state = {
   account: null,
   accessToken: null,
   activeView: "workspace",
+  queryController: null,
   busy: false
 };
 
@@ -48,7 +49,7 @@ function setBusy(isBusy) {
   const button = $("ask-button");
   button.disabled = isBusy;
   button.innerHTML = isBusy
-    ? '<span>Finding evidence…</span><span class="loading-dot" aria-hidden="true">•••</span>'
+    ? '<span>Running agents…</span><span class="loading-dot" aria-hidden="true">•••</span>'
     : '<span>Find an answer</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
   $("question-input").disabled = isBusy;
 }
@@ -158,6 +159,8 @@ async function signIn() {
 }
 
 async function signOut() {
+  state.queryController?.abort();
+  $("agent-progress").classList.add("hidden");
   state.accessToken = null;
   state.account = null;
   for (const id of ["answer-panel", "history-list", "review-list", "documents-list"]) $(id).replaceChildren();
@@ -198,7 +201,7 @@ async function getAccessToken() {
   }
 }
 
-async function apiFetch(url, options = {}) {
+async function apiResponse(url, options = {}) {
   const account = state.account;
   const token = await getAccessToken();
   const headers = new Headers(options.headers || {});
@@ -221,6 +224,11 @@ async function apiFetch(url, options = {}) {
     if (response.status === 403) detail = "Your account is signed in but does not have the app role required for this action.";
     throw new Error(detail);
   }
+  return response;
+}
+
+async function apiFetch(url, options = {}) {
+  const response = await apiResponse(url, options);
   return response.status === 204 ? null : response.json();
 }
 
@@ -233,6 +241,128 @@ function renderAssessments(answer) {
     const flags = Array.isArray(result?.flags) ? result.flags : [];
     return `<article class="assessment-card"><span class="assessment-label">${label}</span><p>${esc(result?.summary || "Assessment was not included in the API response.")}</p>${flags.length ? `<div class="flag-row">${flags.map((flag) => `<span class="flag-chip">${esc(flag)}</span>`).join("")}</div>` : ""}</article>`;
   }).join("");
+}
+
+const agentStepLabels = {
+  "query-understanding": "Query understanding",
+  retrieval: "Evidence retrieval",
+  compliance: "Compliance agent",
+  risk: "Operational risk agent",
+  summarization: "Summarization agent",
+  "review-policy": "Human review policy",
+  audit: "Audit recording"
+};
+const agentStatusLabels = {
+  Waiting: "Waiting",
+  Running: "Running",
+  Completed: "Completed",
+  NoEvidence: "No evidence",
+  Skipped: "Skipped",
+  Abstained: "Abstained",
+  ReviewRequired: "Review required",
+  Recorded: "Recorded",
+  TimedOut: "Timed out",
+  Incomplete: "Incomplete",
+  Stopped: "Stopped",
+  Failed: "Failed"
+};
+
+const liveStepDescriptions = {
+  "query-understanding": "Classify the question and check its potential impact.",
+  retrieval: "Search authorized documents for relevant excerpts.",
+  compliance: "Check the retrieved evidence for compliance concerns.",
+  risk: "Check the same evidence for operational risks.",
+  summarization: "Draft an answer and validate its citations.",
+  "review-policy": "Apply the rules for independent human review.",
+  audit: "Save the answer and its audit event in PostgreSQL."
+};
+
+function formatDuration(elapsed) {
+  if (!Number.isFinite(elapsed)) return "";
+  return elapsed === 0 ? "<1 ms" : elapsed < 1000 ? `${elapsed} ms` : `${(elapsed / 1000).toFixed(1)} s`;
+}
+
+function renderLiveSteps(steps) {
+  $("live-agent-steps").innerHTML = [...steps.values()].map((step) => `<li class="live-agent-step ${esc(step.status.toLowerCase())}">
+    <div><strong>${esc(agentStepLabels[step.name])}</strong><p>${esc(liveStepDescriptions[step.name])}${step.sharedModelCall ? " · Shared Ollama call" : ""}</p></div>
+    <span class="agent-status ${esc(step.status.toLowerCase())}">${esc(agentStatusLabels[step.status])}</span>
+    <span class="live-step-time" data-live-step="${esc(step.name)}">${esc(formatDuration(step.elapsedMilliseconds))}</span>
+  </li>`).join("");
+}
+
+async function streamAnswer(question, signal, onStep) {
+  const response = await apiResponse("/api/assistant/queries/stream", {
+    method: "POST", body: JSON.stringify({ question }), signal
+  });
+  if (!response.body || !response.headers.get("Content-Type")?.includes("application/x-ndjson")) {
+    throw new Error("Live agent updates could not start. Refresh the dashboard and try again.");
+  }
+
+  let pending = "";
+  for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+    pending += chunk;
+    let newline;
+    while ((newline = pending.indexOf("\n")) !== -1) {
+      const line = pending.slice(0, newline);
+      pending = pending.slice(newline + 1);
+      if (!line.trim()) continue;
+      const event = JSON.parse(line);
+      if (event.type === "step") onStep(event.step);
+      if (event.type === "answer") return event.answer;
+      if (event.type === "error") throw new Error(event.message);
+    }
+  }
+  throw new Error("The connection closed before an answer arrived. Check My requests or try again.");
+}
+
+function renderAgentActivity(answer, expanded) {
+  const run = answer.agentRun;
+  if (!Array.isArray(run?.steps) || run.steps.length === 0) return "";
+
+  const retriever = { PostgreSql: "PostgreSQL", AzureAISearch: "Azure AI Search" }[run.retrievalProvider] || run.retrievalProvider;
+  const model = { AzureOpenAI: "Azure OpenAI" }[run.modelProvider] || run.modelProvider;
+  const evidenceCount = answer.citations?.length || 0;
+  const explanations = {
+    "query-understanding": `Classified the request as ${formatIntent(answer.intent)}.`,
+    retrieval: `${retriever} returned ${evidenceCount} authorized evidence ${evidenceCount === 1 ? "excerpt" : "excerpts"} after filtering.`,
+    compliance: answer.complianceAssessment?.summary,
+    risk: answer.riskAssessment?.summary,
+    summarization: "Produced a cited answer from the retrieved evidence and both assessments.",
+    "review-policy": answer.reviewReason,
+    audit: "Saved the answer and its audit event in PostgreSQL."
+  };
+  const renderStep = (step) => {
+    const elapsed = step.elapsedMilliseconds;
+    const duration = formatDuration(elapsed);
+    const note = step.status === "Skipped" ? "Skipped because retrieval returned no authorized evidence."
+      : step.status === "Abstained" ? "The model did not produce an answer that met the evidence and citation requirements."
+      : step.status === "TimedOut" ? "The shared model call reached its time limit. Retrieved excerpts were kept for review."
+      : step.status === "Incomplete" ? "The model returned an incomplete result. Retrieved excerpts were kept for review."
+      : explanations[step.name];
+    const flags = step.status === "Completed" && (step.name === "compliance" ? answer.complianceAssessment?.flags
+      : step.name === "risk" ? answer.riskAssessment?.flags : null);
+    return `<div class="agent-step">
+      <div class="agent-step-heading"><strong>${esc(agentStepLabels[step.name] || step.name)}</strong><span>${esc(duration)}</span></div>
+      <span class="agent-status ${esc(step.status.toLowerCase())}">${esc(agentStatusLabels[step.status] || step.status)}</span>
+      ${note ? `<p>${esc(note)}</p>` : ""}
+      ${flags?.length ? `<div class="flag-row">${flags.map((flag) => `<span class="flag-chip">${esc(flag)}</span>`).join("")}</div>` : ""}
+    </div>`;
+  };
+
+  const sharedCall = run.steps.some((step) => step.sharedModelCall);
+  const groupedNames = sharedCall ? ["compliance", "risk", "summarization"] : ["compliance", "risk"];
+  const assessments = run.steps.filter((step) => groupedNames.includes(step.name));
+  const phases = run.steps.filter((step) => step.name === "compliance" || !groupedNames.includes(step.name)).map((step) => {
+    if (step.name !== "compliance") return `<li>${renderStep(step)}</li>`;
+    const concurrent = assessments.length === 2 && assessments.every((assessment) => assessment.status === "Completed");
+    const label = sharedCall ? "Evidence analysis · Shared Ollama call" : `Evidence assessments${concurrent ? " · Dispatched concurrently" : ""}`;
+    return `<li class="agent-phase"><div class="agent-phase-heading">${esc(label)}</div>
+      <div class="agent-branch">${assessments.map(renderStep).join("")}</div></li>`;
+  });
+  return `<details class="agent-activity"${expanded ? " open" : ""}>
+    <summary><strong>Agent activity</strong><span>${esc(model)} · ${run.steps.length} steps</span></summary>
+    <ol class="agent-steps">${phases.join("")}</ol>
+  </details>`;
 }
 
 function safeSourceLink(source) {
@@ -273,7 +403,7 @@ function renderAnswer(answer, fromHistory = false) {
     <p class="answer-advisory">Advisory only. Verify critical guidance with the source owner.</p>
     ${answer.requiresHumanReview ? `<div class="review-reason"><strong>Why review was requested</strong><p>${esc(answer.reviewReason)}</p>${answer.status === "Pending" ? '<p>Wait for an independent decision before acting on this draft.</p>' : ""}</div>` : ""}
     ${answer.reviewedAt ? `<div class="review-decision"><strong>Reviewer decision</strong><time datetime="${esc(answer.reviewedAt)}">${esc(formatDate(answer.reviewedAt))}</time>${answer.reviewRationale ? `<p>${esc(answer.reviewRationale)}</p>` : ""}</div>` : ""}
-    <div class="answer-bottom">${renderAssessments(answer)}</div>
+    ${renderAgentActivity(answer, true) || `<div class="answer-bottom">${renderAssessments(answer)}</div>`}
     <div class="confidence-row"><span class="confidence-label">Evidence score</span><meter min="0" max="100" value="${percentage}" aria-label="Evidence score"></meter><strong>${percentage}%</strong></div>
     <p class="confidence-method">${esc(answer.confidenceMethod || "Evidence score is a heuristic, not a probability.")}</p>
     ${renderCitations(answer.citations)}
@@ -290,15 +420,49 @@ async function askQuestion() {
     showError("Add a little more detail so the assistant can search for the right evidence.");
     return;
   }
+  const controller = new AbortController();
+  state.queryController = controller;
+  const started = performance.now();
+  const steps = new Map(Object.keys(agentStepLabels).map((name) => [name, { name, status: "Waiting" }]));
+  $("answer-panel").classList.add("hidden");
+  $("welcome-panel").classList.add("hidden");
+  $("agent-progress").classList.remove("hidden");
+  $("stop-query").classList.remove("hidden");
+  $("live-agent-message").textContent = "Connecting to the assistant…";
+  $("live-agent-elapsed").textContent = "0 s";
+  renderLiveSteps(steps);
+  $("agent-progress").scrollIntoView({ block: "nearest" });
+  const clock = window.setInterval(() => {
+    const now = performance.now();
+    $("live-agent-elapsed").textContent = `${Math.floor((now - started) / 1000)} s`;
+    $("live-agent-steps").querySelectorAll("[data-live-step]").forEach((element) => {
+      const step = steps.get(element.dataset.liveStep);
+      if (step?.status === "Running") element.textContent = `${Math.floor((now - step.started) / 1000)} s`;
+    });
+  }, 1000);
   setBusy(true);
   try {
-    const answer = await apiFetch("/api/assistant/queries", { method: "POST", body: JSON.stringify({ question }) });
+    const answer = await streamAnswer(question, controller.signal, (step) => {
+      if (!steps.has(step?.name)) return;
+      steps.set(step.name, { ...step, started: performance.now() });
+      $("live-agent-message").textContent = `${agentStepLabels[step.name]} · ${agentStatusLabels[step.status]}`;
+      renderLiveSteps(steps);
+    });
+    $("agent-progress").classList.add("hidden");
     renderAnswer(answer);
     setConnection("API ready", "");
   } catch (error) {
-    showError(error.message || "The request could not be completed.");
+    const message = error.name === "AbortError" ? "Run stopped." : error.message || "The request could not be completed.";
+    for (const step of steps.values()) {
+      if (step.status === "Running" || step.status === "Waiting") step.status = "Stopped";
+    }
+    $("live-agent-message").textContent = message;
+    renderLiveSteps(steps);
     if (error.message?.includes("signed in")) setConnection("Sign in to connect", "error");
   } finally {
+    window.clearInterval(clock);
+    $("stop-query").classList.add("hidden");
+    state.queryController = null;
     setBusy(false);
   }
 }
@@ -310,7 +474,7 @@ function renderReviewCard(answer) {
     <div class="review-card-top"><h2>${esc(title)}</h2><time datetime="${esc(answer.createdAt)}">${esc(formatDate(answer.createdAt))}</time></div>
     <div class="review-reason">${esc(answer.reviewReason || "Review requested by the workflow.")}</div>
     <div class="review-answer">${content}</div>
-    <div class="answer-bottom">${renderAssessments(answer)}</div>
+    ${renderAgentActivity(answer, false) || `<div class="answer-bottom">${renderAssessments(answer)}</div>`}
     ${renderCitations(answer.citations)}
     <div class="review-actions"><label>Decision rationale <span>(optional)</span><textarea maxlength="1000" rows="2" data-rationale placeholder="What supports your decision?"></textarea></label><div class="review-buttons"><button class="button button-outline" type="button" data-review="false">Reject</button><button class="button button-approve" type="button" data-review="true">Approve answer</button></div></div>
   </article>`;
@@ -468,6 +632,7 @@ async function openRequest(button) {
 $("sign-in-button").addEventListener("click", signIn);
 $("sign-out-button").addEventListener("click", signOut);
 $("ask-button").addEventListener("click", askQuestion);
+$("stop-query").addEventListener("click", () => state.queryController?.abort());
 $("question-input").addEventListener("input", (event) => {
   $("question-length").textContent = `${event.target.value.length} / 4000`;
 });

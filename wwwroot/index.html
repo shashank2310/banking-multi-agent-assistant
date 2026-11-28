@@ -61,7 +61,7 @@
           <div class="hero-copy">
             <span id="model-label" class="model-label">Knowledge assistant</span>
             <h1 id="workspace-heading">Find banking guidance.</h1>
-            <p class="hero-description">Ask about policies, procedures, and regulations. See the source text behind each answer.</p>
+            <p class="hero-description">Ask about banking policies and regulations. Inspect the agent workflow and sources behind each answer.</p>
           </div>
           <div class="hero-detail" aria-hidden="true"><span>✦</span></div>
         </div>
@@ -81,6 +81,14 @@
           </div>
         </section>
 
+        <section id="agent-progress" class="live-agent-panel hidden" aria-labelledby="live-agent-title">
+          <div class="live-agent-heading">
+            <div><h2 id="live-agent-title">Live agent activity</h2><p id="live-agent-message" role="status"></p></div>
+            <span id="live-agent-elapsed" class="live-agent-elapsed" aria-label="Elapsed time"></span>
+            <button id="stop-query" class="button button-outline button-small" type="button">Stop</button>
+          </div>
+          <ol id="live-agent-steps" class="live-agent-steps"></ol>
+        </section>
         <section id="answer-panel" class="answer-panel hidden" aria-live="polite"></section>
         <section id="welcome-panel" class="starter-examples" aria-labelledby="examples-heading">
           <h2 id="examples-heading">Try the starter corpus</h2>

@@ -236,7 +236,9 @@ public sealed class PostgresKnowledgeRepository(NpgsqlDataSource? dataSource, bo
         string embeddingProfile,
         double minimumCosineSimilarity,
         int topK,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string[]? sectionSources = null,
+        string[]? partSources = null)
     {
         if (roles.Count == 0) return Array.Empty<RetrievedDocument>();
         var source = await RequireDataSourceAsync(cancellationToken);
@@ -247,11 +249,14 @@ public sealed class PostgresKnowledgeRepository(NpgsqlDataSource? dataSource, bo
             JOIN knowledge_documents d ON d.document_id = c.document_id AND d.tenant_id = c.tenant_id
             WHERE c.tenant_id = @tenant_id AND c.allowed_roles && @roles
                 AND (d.embedding_profile = @embedding_profile OR (d.embedding_profile IS NULL AND @allow_legacy))
+                AND (cardinality(@section_sources) = 0 OR c.source_uri = ANY(@section_sources) OR d.source_uri = ANY(@part_sources))
             """);
         command.Parameters.AddWithValue("query", query);
         command.Parameters.AddWithValue("tenant_id", tenantId);
         command.Parameters.AddWithValue("embedding_profile", embeddingProfile);
         command.Parameters.AddWithValue("allow_legacy", embeddingProfile == "Ollama:nomic-embed-text");
+        command.Parameters.AddWithValue("section_sources", sectionSources ?? Array.Empty<string>());
+        command.Parameters.AddWithValue("part_sources", partSources ?? Array.Empty<string>());
         command.Parameters.Add(new NpgsqlParameter("roles", NpgsqlDbType.Array | NpgsqlDbType.Text)
         {
             Value = roles.Where(role => !string.IsNullOrWhiteSpace(role)).Distinct(StringComparer.Ordinal).ToArray()
@@ -272,10 +277,14 @@ public sealed class PostgresKnowledgeRepository(NpgsqlDataSource? dataSource, bo
                 Math.Round(score, 6), reader.GetString(7), semantic));
         }
 
-        return candidates
-            .OrderByDescending(document => document.SearchScore)
-            .Take(topK)
-            .ToArray();
+        var ranked = candidates.OrderByDescending(document => document.SearchScore);
+        if (sectionSources is { Length: > 0 })
+        {
+            var exact = ranked.Where(document => sectionSources.Contains(document.Source, StringComparer.Ordinal))
+                .DistinctBy(document => document.Source).Take(topK).ToArray();
+            if (exact.Length > 0) return exact;
+        }
+        return ranked.Take(topK).ToArray();
     }
 
     private async Task<NpgsqlDataSource> RequireDataSourceAsync(CancellationToken cancellationToken)

@@ -43,6 +43,8 @@ The local prototype implements ingestion and tenant/role filtering, but does not
 
 ## 4. Configure the AI provider
 
+`Assistant:QueryTimeoutSeconds` controls the maximum time for a query to complete across retrieval, model calls, and audit. The default is 75 seconds. Requests that hit the limit stop and return a timeout message. Configure the gateway to permit NDJSON responses to flush immediately for `/api/assistant/queries/stream`.
+
 The default provider is local Ollama. Install Ollama, then pull the configured models:
 
 ```powershell

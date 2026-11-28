@@ -45,6 +45,18 @@ public sealed class PostgresWorkflowTests
             var file = new FormFile(content, 0, content.Length, "files", "title-12-part-1.xml");
             var document = (await documents.UploadAndIndexAsync([file], reviewer, CancellationToken.None)).Single();
             Assert.AreEqual(2, document.ChunkCount);
+            const string publicLink = "https://www.ecfr.gov/current/title-12/part-1";
+            Assert.AreEqual(publicLink, document.SourceUri);
+            await using (var legacy = database.CreateCommand("UPDATE knowledge_documents SET source_uri = @uri WHERE document_id = @id"))
+            {
+                legacy.Parameters.AddWithValue("uri", "https://www.ecfr.gov/current/title-12/part/1");
+                legacy.Parameters.AddWithValue("id", document.Id);
+                await legacy.ExecuteNonQueryAsync();
+            }
+            Assert.AreEqual(publicLink, (await documents.ListAsync(reviewer, CancellationToken.None)).Single().SourceUri);
+            var duplicate = (await documents.UploadAndIndexAsync([file], reviewer, CancellationToken.None)).Single();
+            Assert.AreEqual(document.Id, duplicate.Id);
+            Assert.AreEqual(publicLink, duplicate.SourceUri);
             Assert.AreEqual(2, (await documents.ReindexAllAsync(reviewer, CancellationToken.None)).Single().ChunkCount);
 
             var retrieval = new RetrievalAgent(options, new FixedEmbedding(), knowledge);
@@ -52,6 +64,9 @@ public sealed class PostgresWorkflowTests
             Assert.AreEqual("Section two", evidence[0].Section);
             StringAssert.EndsWith(evidence[0].Source, "/section-1.2");
             Assert.AreEqual(document.Checksum, evidence[0].SourceVersion);
+            var citedEvidence = await retrieval.RetrieveAsync("Find retention under 12 CFR §§ 1.1–1.3.",
+                owner.TenantId, owner.Roles, CancellationToken.None);
+            Assert.AreEqual("https://www.ecfr.gov/current/title-12/section-1.2", citedEvidence.Single().Source);
             Assert.IsTrue(evidence.All(chunk => !chunk.Content.Contains("Section one", StringComparison.Ordinal) ||
                 !chunk.Content.Contains("Section two", StringComparison.Ordinal)));
             Assert.IsEmpty(await retrieval.RetrieveAsync("unrelated", owner.TenantId, owner.Roles, CancellationToken.None));
@@ -61,7 +76,8 @@ public sealed class PostgresWorkflowTests
             var audit = new PostgresAuditRepository(database);
             var finding = new AgentFinding("Assessment", []);
             var draft = new AssistantAnswer(Guid.NewGuid(), "policy_lookup", "Draft answer [C1]", 0.8, "Heuristic",
-                true, "High impact", "Pending", [], [], finding, finding, DateTimeOffset.UtcNow);
+                true, "High impact", "Pending", [], [], finding, finding, DateTimeOffset.UtcNow,
+                AgentRun: new AgentRun("Ollama", "PostgreSql", [new AgentStep("query-understanding", "Completed", 42)]));
             await audit.SaveQueryAsync(owner, draft, CancellationToken.None);
             Assert.AreEqual("Pending", (await audit.ListQueriesAsync(owner, CancellationToken.None)).Single().Status);
             Assert.IsEmpty(await audit.ListQueriesAsync(reviewer, CancellationToken.None));
@@ -75,6 +91,7 @@ public sealed class PostgresWorkflowTests
             var reviewed = await audit.GetQueryAsync(draft.QueryId, owner, CancellationToken.None);
             Assert.AreEqual("Approved", reviewed!.Status);
             Assert.AreEqual("Verified the evidence.", reviewed.ReviewRationale);
+            Assert.AreEqual(new AgentStep("query-understanding", "Completed", 42), reviewed.AgentRun?.Steps.Single());
             Assert.IsNotNull(reviewed.ReviewedAt);
             Assert.IsEmpty(await audit.ListPendingReviewsAsync(reviewer, CancellationToken.None));
 

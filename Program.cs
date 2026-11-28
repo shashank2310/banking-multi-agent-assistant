@@ -12,6 +12,8 @@ var builder = WebApplication.CreateBuilder(args);
 var assistantOptions = builder.Configuration.GetSection(AssistantOptions.SectionName).Get<AssistantOptions>() ?? new AssistantOptions();
 if (!double.IsFinite(assistantOptions.MinimumCosineSimilarity) || assistantOptions.MinimumCosineSimilarity is <= 0 or > 1)
     throw new InvalidOperationException("Assistant:MinimumCosineSimilarity must be greater than zero and at most one.");
+if (assistantOptions.QueryTimeoutSeconds is < 1 or > 300)
+    throw new InvalidOperationException("Assistant:QueryTimeoutSeconds must be between 1 and 300.");
 builder.Services.Configure<AssistantOptions>(builder.Configuration.GetSection(AssistantOptions.SectionName));
 builder.Services.AddControllers();
 builder.Services.AddOpenApi();
@@ -90,6 +92,7 @@ switch (assistantOptions.AiProvider.Trim())
         builder.Services.AddHttpClient(nameof(OllamaReadinessCheck), client => client.Timeout = TimeSpan.FromSeconds(5));
         builder.Services.AddHealthChecks().AddCheck<OllamaReadinessCheck>("ollama");
         builder.Services.AddScoped<IQueryEmbeddingService, OllamaQueryEmbeddingService>();
+        builder.Services.AddScoped<OllamaEvidenceAgent>();
         break;
     case "OpenAI":
         var openAiKey = builder.Configuration["Assistant:OpenAIApiKey"];

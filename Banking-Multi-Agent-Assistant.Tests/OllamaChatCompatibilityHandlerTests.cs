@@ -20,6 +20,8 @@ public sealed class OllamaChatCompatibilityHandlerTests
         if (string.IsNullOrWhiteSpace(endpoint)) Assert.Inconclusive("Set ASSISTANT_TEST_OLLAMA_ENDPOINT to run the Ollama smoke test.");
 
         var settings = new AssistantOptions { OllamaEndpoint = endpoint! };
+        var chatModel = Environment.GetEnvironmentVariable("ASSISTANT_TEST_OLLAMA_CHAT_MODEL");
+        if (!string.IsNullOrWhiteSpace(chatModel)) settings.OllamaChatModel = chatModel;
         using var chatClient = new HttpClient(new OllamaChatCompatibilityHandler(settings.OllamaEndpoint)
         {
             InnerHandler = new HttpClientHandler()
@@ -32,12 +34,12 @@ public sealed class OllamaChatCompatibilityHandlerTests
             .AnalyzeAsync("Where can I find the public investment securities guidance?", CancellationToken.None);
         Assert.IsFalse(string.IsNullOrWhiteSpace(analysis.Intent));
 
-        var summary = await new SummarizationAgent(kernel).SummarizeAsync("What color is the sample policy folder?", analysis,
-            [new RetrievedDocument("1", "Training exercise", "The sample policy folder is blue.", "", "Demo", 1)],
-            new AgentFinding("No concerns in the training exercise.", []),
-            new AgentFinding("No risks in the training exercise.", []), CancellationToken.None);
-        StringAssert.Contains(summary, "[C1]");
-        Assert.IsTrue(summary.Contains("blue", StringComparison.OrdinalIgnoreCase));
+        var finding = await new OllamaEvidenceAgent(kernel).AnalyzeAsync("What color is the sample policy folder?",
+            [new RetrievedDocument("1", "Training exercise", "The sample policy folder is blue.", "", "Demo", 1)], CancellationToken.None);
+        StringAssert.Contains(finding.Answer, "[C1]");
+        Assert.IsTrue(finding.Answer.Contains("blue", StringComparison.OrdinalIgnoreCase));
+        Assert.IsFalse(string.IsNullOrWhiteSpace(finding.Compliance.Summary));
+        Assert.IsFalse(string.IsNullOrWhiteSpace(finding.Risk.Summary));
 
         using var embeddingClient = new HttpClient();
         var embeddings = await new OllamaQueryEmbeddingService(embeddingClient, Options.Create(settings))
@@ -62,6 +64,8 @@ public sealed class OllamaChatCompatibilityHandlerTests
             {
                 model = "qwen3:1.7b",
                 messages = new[] { new { role = "user", content = "Return a cited answer." } },
+                max_completion_tokens = 96,
+                response_format = new { type = "json_object" },
                 temperature = 0.1
             })
         };
@@ -75,7 +79,9 @@ public sealed class OllamaChatCompatibilityHandlerTests
         Assert.IsNotNull(innerHandler.Payload);
         Assert.IsFalse(innerHandler.Payload["think"]!.GetValue<bool>());
         Assert.IsFalse(innerHandler.Payload["stream"]!.GetValue<bool>());
+        Assert.AreEqual("json", innerHandler.Payload["format"]!.GetValue<string>());
         Assert.AreEqual(0.1, innerHandler.Payload["options"]!["temperature"]!.GetValue<double>());
+        Assert.AreEqual(96, innerHandler.Payload["options"]!["num_predict"]!.GetValue<int>());
         Assert.AreEqual("grounded answer", responseJson.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString());
     }
 

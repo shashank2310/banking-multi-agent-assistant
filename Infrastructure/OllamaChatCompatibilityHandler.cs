@@ -21,11 +21,17 @@ public sealed class OllamaChatCompatibilityHandler(string ollamaEndpoint) : Dele
             ["think"] = false,
             ["stream"] = false
         };
+        var responseFormat = openAiPayload["response_format"];
+        if (responseFormat?["type"]?.GetValue<string>() == "json_object")
+            nativePayload["format"] = "json";
+        if (responseFormat?["json_schema"]?["schema"] is { } schema)
+            nativePayload["format"] = schema.DeepClone();
         var options = new JsonObject();
         CopyOption(openAiPayload, options, "temperature");
         CopyOption(openAiPayload, options, "top_p");
         CopyOption(openAiPayload, options, "stop");
-        options["num_predict"] = openAiPayload["max_tokens"]?.DeepClone() ?? JsonValue.Create(512);
+        options["num_predict"] = (openAiPayload["max_completion_tokens"] ?? openAiPayload["max_tokens"])?.DeepClone()
+            ?? JsonValue.Create(512);
         if (options.Count > 0) nativePayload["options"] = options;
 
         request.RequestUri = new Uri(new Uri(ollamaEndpoint, UriKind.Absolute), "api/chat");

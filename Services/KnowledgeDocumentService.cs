@@ -18,9 +18,11 @@ public sealed class KnowledgeDocumentService(
     private const long MaximumFileBytes = 15 * 1024 * 1024;
     private const int ChunkSize = 1800;
     private const int ChunkOverlap = 220;
+    private const string EcfrTitle12 = "https://www.ecfr.gov/current/title-12/";
+    private const string LegacyPartPrefix = EcfrTitle12 + "part/";
 
-    public Task<IReadOnlyList<KnowledgeDocumentSummary>> ListAsync(AssistantIdentity identity, CancellationToken cancellationToken) =>
-        repository.ListAsync(identity.TenantId, cancellationToken);
+    public async Task<IReadOnlyList<KnowledgeDocumentSummary>> ListAsync(AssistantIdentity identity, CancellationToken cancellationToken) =>
+        (await repository.ListAsync(identity.TenantId, cancellationToken)).Select(WithPublicSourceLink).ToArray();
 
     public async Task<IReadOnlyList<KnowledgeDocumentSummary>> UploadAndIndexAsync(
         IReadOnlyList<IFormFile> files,
@@ -52,7 +54,8 @@ public sealed class KnowledgeDocumentService(
         }
 
         var existing = (await repository.ListAsync(identity.TenantId, cancellationToken))
-            .ToDictionary(document => document.SourceUri, StringComparer.Ordinal);
+            .DistinctBy(document => PublicSourceLink(document.SourceUri), StringComparer.Ordinal)
+            .ToDictionary(document => PublicSourceLink(document.SourceUri), StringComparer.Ordinal);
         var indexed = new List<KnowledgeDocumentSummary>(sourceDocuments.Count);
         foreach (var source in sourceDocuments)
         {
@@ -65,12 +68,14 @@ public sealed class KnowledgeDocumentService(
                 continue;
             }
 
-            var saved = await EmbedAndReplaceAsync([source], identity, cancellationToken);
+            // Preserve the existing database key when replacing a document indexed with a legacy URL.
+            var document = current is null ? source : source with { SourceUri = current.SourceUri };
+            var saved = await EmbedAndReplaceAsync([document], identity, cancellationToken);
             indexed.AddRange(saved);
             existing[source.SourceUri] = saved.Single();
         }
 
-        return indexed;
+        return indexed.Select(WithPublicSourceLink).ToArray();
     }
 
     public async Task<IReadOnlyList<KnowledgeDocumentSummary>> ReindexAllAsync(
@@ -83,7 +88,8 @@ public sealed class KnowledgeDocumentService(
         var sourceDocuments = existing.Select(document =>
             new SourceDocument(document.Title, document.SourceUri, document.Checksum, document.Content, document.Xml,
                 document.Id, document.UpdatedAt)).ToArray();
-        return await EmbedAndReplaceAsync(sourceDocuments, identity, cancellationToken);
+        var indexed = await EmbedAndReplaceAsync(sourceDocuments, identity, cancellationToken);
+        return indexed.Select(WithPublicSourceLink).ToArray();
     }
 
     public Task<bool> DeleteAsync(Guid documentId, AssistantIdentity identity, CancellationToken cancellationToken) =>
@@ -118,6 +124,7 @@ public sealed class KnowledgeDocumentService(
 
     private static IReadOnlyList<TextChunk> CreateChunks(SourceDocument source)
     {
+        var sourceLink = PublicSourceLink(source.SourceUri);
         if (source.Xml is not null)
         {
             using var input = new StringReader(source.Xml);
@@ -128,18 +135,25 @@ public sealed class KnowledgeDocumentService(
                 {
                     var heading = Head(element);
                     var number = (string?)element.Attribute("N");
-                    var uri = source.SourceUri.StartsWith("https://www.ecfr.gov/", StringComparison.Ordinal) &&
+                    var uri = sourceLink.StartsWith(EcfrTitle12, StringComparison.Ordinal) &&
                         (string?)element.Attribute("TYPE") == "SECTION" && number is not null &&
                         Regex.IsMatch(number, @"^[0-9]+\.[0-9]+[A-Za-z0-9-]*$")
-                        ? $"https://www.ecfr.gov/current/title-12/section-{number}" : source.SourceUri;
+                        ? $"{EcfrTitle12}section-{number}" : sourceLink;
                     return SplitIntoChunks(Flatten(element)).Select(content => new TextChunk(content, heading ?? number ?? source.Title, uri));
                 }).ToArray();
             if (sections.Length > 0) return sections;
         }
 
         return SplitIntoChunks(source.Content)
-            .Select((content, index) => new TextChunk(content, $"Excerpt {index + 1}", source.SourceUri)).ToArray();
+            .Select((content, index) => new TextChunk(content, $"Excerpt {index + 1}", sourceLink)).ToArray();
     }
+
+    private static KnowledgeDocumentSummary WithPublicSourceLink(KnowledgeDocumentSummary document) =>
+        document with { SourceUri = PublicSourceLink(document.SourceUri) };
+
+    private static string PublicSourceLink(string sourceUri) => sourceUri.StartsWith(LegacyPartPrefix, StringComparison.Ordinal)
+        ? $"{EcfrTitle12}part-{sourceUri[LegacyPartPrefix.Length..]}"
+        : sourceUri;
 
     private static IEnumerable<string> SplitIntoChunks(string content)
     {
@@ -182,7 +196,7 @@ public sealed class KnowledgeDocumentService(
                 var match = Regex.Match(fallbackTitle, @"^title-12-part-(\d+)$", RegexOptions.IgnoreCase);
                 var uri = match.Success && (string?)root.Attribute("TYPE") == "PART" &&
                     (string?)root.Attribute("N") == match.Groups[1].Value
-                    ? $"https://www.ecfr.gov/current/title-12/part/{match.Groups[1].Value}"
+                    ? $"{EcfrTitle12}part-{match.Groups[1].Value}"
                     : UploadUri(fileName);
                 return new SourceDocument(Head(root) ?? fallbackTitle, uri, checksum, Flatten(root), root.ToString(SaveOptions.DisableFormatting));
             }

@@ -10,6 +10,10 @@ public sealed record ReviewRequest([Required] bool? Approve, [StringLength(1000)
 
 public sealed record QuerySummary(Guid QueryId, string Intent, string Status, DateTimeOffset CreatedAt);
 
+public sealed record AgentStep(string Name, string Status, long? ElapsedMilliseconds = null, bool SharedModelCall = false);
+
+public sealed record AgentRun(string ModelProvider, string RetrievalProvider, IReadOnlyList<AgentStep> Steps);
+
 public sealed record Citation(
     string Reference,
     string DocumentId,
@@ -35,7 +39,8 @@ public sealed record AssistantAnswer(
     AgentFinding RiskAssessment,
     DateTimeOffset CreatedAt,
     string? ReviewRationale = null,
-    DateTimeOffset? ReviewedAt = null);
+    DateTimeOffset? ReviewedAt = null,
+    AgentRun? AgentRun = null);
 
 public sealed record QueryAnalysis(string Intent, string[] Topics, bool HighImpact);
 

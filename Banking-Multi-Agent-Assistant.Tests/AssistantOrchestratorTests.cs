@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Claims;
 using Banking_Multi_Agent_Assistant.Models;
 using Banking_Multi_Agent_Assistant.Services;
@@ -17,7 +18,8 @@ public sealed class AssistantOrchestratorTests
             highImpact: true,
             audit);
 
-        var answer = await orchestrator.AskAsync("Can this exception be approved?", CreatePrincipal(), CancellationToken.None);
+        var progress = new ConcurrentQueue<AgentStep>();
+        var answer = await orchestrator.AskAsync("Can this exception be approved?", CreatePrincipal(), CancellationToken.None, progress.Enqueue);
 
         Assert.IsTrue(answer.RequiresHumanReview);
         Assert.AreEqual("Pending", answer.Status);
@@ -29,6 +31,18 @@ public sealed class AssistantOrchestratorTests
         Assert.AreEqual("No operational risk found in evidence.", answer.RiskAssessment.Summary);
         Assert.AreEqual("C1", answer.Citations.Single().Reference);
         Assert.AreEqual("doc-1", answer.Citations.Single().DocumentId);
+        var run = answer.AgentRun!;
+        Assert.AreEqual("Ollama", run.ModelProvider);
+        CollectionAssert.AreEqual(new[] { "query-understanding", "retrieval", "compliance", "risk", "summarization", "review-policy", "audit" },
+            run.Steps.Select(step => step.Name).ToArray());
+        CollectionAssert.AreEqual(new[] { "Completed", "Completed", "Completed", "Completed", "Completed", "ReviewRequired", "Recorded" },
+            run.Steps.Select(step => step.Status).ToArray());
+        Assert.IsTrue(run.Steps.Take(6).All(step => step.ElapsedMilliseconds is >= 0));
+        Assert.AreSame(run, audit.Answer?.AgentRun);
+        foreach (var step in run.Steps)
+            CollectionAssert.AreEqual(new[] { "Running", step.Status }, progress.Where(update => update.Name == step.Name).Select(update => update.Status).ToArray());
+        Assert.AreEqual("audit", progress.Last().Name);
+        Assert.AreEqual("Recorded", progress.Last().Status);
     }
 
     [TestMethod]
@@ -46,7 +60,8 @@ public sealed class AssistantOrchestratorTests
             risk,
             summary);
 
-        var answer = await orchestrator.AskAsync("How do we process an exception?", CreatePrincipal(), CancellationToken.None);
+        var progress = new ConcurrentQueue<AgentStep>();
+        var answer = await orchestrator.AskAsync("How do we process an exception?", CreatePrincipal(), CancellationToken.None, progress.Enqueue);
 
         Assert.AreEqual(0, answer.ConfidenceScore);
         Assert.AreEqual(0, answer.Citations.Count);
@@ -60,6 +75,13 @@ public sealed class AssistantOrchestratorTests
         Assert.AreEqual(0, risk.CallCount);
         Assert.AreEqual(0, summary.CallCount);
         Assert.AreEqual(1, audit.RecordCount);
+        Assert.IsFalse(answer.ReviewReason.Contains("agent identified", StringComparison.Ordinal));
+        var steps = answer.AgentRun!.Steps;
+        CollectionAssert.AreEqual(new[] { "Completed", "NoEvidence", "Skipped", "Skipped", "Skipped", "ReviewRequired", "Recorded" },
+            steps.Select(step => step.Status).ToArray());
+        Assert.IsTrue(steps.Skip(2).Take(3).All(step => step.ElapsedMilliseconds is null));
+        CollectionAssert.AreEqual(new[] { "compliance", "risk", "summarization" },
+            progress.Where(step => step.Status == "Skipped").Select(step => step.Name).ToArray());
     }
 
     [TestMethod]
