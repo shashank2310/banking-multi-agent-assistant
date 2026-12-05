@@ -83,6 +83,8 @@ public sealed class OllamaChatCompatibilityHandlerTests
         Assert.AreEqual(0.1, innerHandler.Payload["options"]!["temperature"]!.GetValue<double>());
         Assert.AreEqual(96, innerHandler.Payload["options"]!["num_predict"]!.GetValue<int>());
         Assert.AreEqual("grounded answer", responseJson.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString());
+        Assert.AreEqual("length", responseJson.RootElement.GetProperty("choices")[0].GetProperty("finish_reason").GetString());
+        Assert.AreEqual(24, responseJson.RootElement.GetProperty("usage").GetProperty("total_tokens").GetInt32());
     }
 
     private sealed class CapturingHandler : HttpMessageHandler
@@ -102,7 +104,10 @@ public sealed class OllamaChatCompatibilityHandlerTests
                 {
                     model = "qwen3:1.7b",
                     message = new { role = "assistant", content = "grounded answer" },
-                    done = true
+                    done = true,
+                    done_reason = "length",
+                    prompt_eval_count = 20,
+                    eval_count = 4
                 })
             };
         }

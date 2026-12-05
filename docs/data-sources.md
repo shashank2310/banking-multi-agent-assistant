@@ -17,3 +17,5 @@ To download the initial set:
 ```
 
 Then use **Documents → Choose files → Index selected** and select XML files from `data/public-corpus`. The application extracts regulatory sections, stores the indexed passages and SHA-256 source versions in PostgreSQL, and creates embeddings through the configured provider. The embedded index lives in PostgreSQL.
+
+Start with Part 1 for the [demo questions](architecture.md#demo-questions). Add Parts 3 and 9 for the capital and fiduciary scenarios. If an older index shows only generic chunks for a source, reupload its original XML to populate section metadata. **Reindex all sources** works from stored content. An older entry that contains flattened text needs its original XML reuploaded to regain the section structure.

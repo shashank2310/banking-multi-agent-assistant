@@ -5,8 +5,8 @@ This guide configures the sample; it does not provision Azure resources. Choose 
 ## 1. Prerequisites
 
 - .NET 10 SDK for local development; Docker and Docker Compose for the local PostgreSQL/container example.
-- An Entra tenant and API application registration configured to validate access tokens for this API.
-- Ollama for local chat and embedding development by default, or Azure OpenAI chat/embedding deployments accessible to the application identity.
+- An Entra tenant and API registration for shared or deployed access. The workstation demo can use synthetic identities.
+- Ollama for local chat and embeddings, or the OpenAI or Azure OpenAI settings for the selected provider.
 - PostgreSQL database for local hybrid retrieval and audit state.
 - Azure AI Search service/index only if selecting the optional `AzureAISearch` retrieval provider.
 
@@ -14,12 +14,12 @@ Model/deployment names are intentionally not hardcoded. Select models and region
 
 ## 2. Configure Microsoft Entra ID
 
-For local-only development before Entra setup, an explicit synthetic identity can be enabled with `dotnet user-secrets set "Authentication:EnableDevelopmentAuthentication" "true"`. It works only when `ASPNETCORE_ENVIRONMENT=Development` and Entra API credentials are absent; startup fails if the flag is true in another environment. It grants both app roles and bypasses authentication, so never enable it in a shared, test, staging, or production deployment. The dashboard displays a warning while this mode is active.
+For the local workstation demo, `dotnet user-secrets set "Authentication:EnableDevelopmentAuthentication" "true"` enables the synthetic requester in `Development` when Entra credentials are absent. On loopback, the dashboard can switch to a distinct demo reviewer. Both personas share the demo tenant. The reviewer can access **Review desk** and **Documents**. The API still rejects self-review. Use Entra for shared access.
 
 1. Register the API application and configure its accepted token audience and tenant using `AzureAd:TenantId` and `AzureAd:ClientId`.
 2. Expose a delegated API scope (for example, `api://<api-client-id>/access_as_user`) and define app roles with exact values `Assistant.User` and `Assistant.Reviewer`. Assign roles to intended user/group principals.
 3. Register a separate single-page application (SPA), add the API's delegated scope under API permissions, and add the dashboard origin (for example, `https://localhost:5001/`) as an SPA redirect URI using authorization code with PKCE. Grant consent according to organizational policy.
-4. Configure `AzureAd:UiClientId` as the SPA's application (client) ID and `AzureAd:UiApiScope` as the full delegated scope (for example, `api://<api-client-id>/access_as_user`). These are public identifiers, not secrets. `/ui-config.json` exposes only these values and the tenant ID; never put a client secret or Azure service credential in browser code.
+4. Configure `AzureAd:UiClientId` as the SPA's application (client) ID and `AzureAd:UiApiScope` as the full delegated scope (for example, `api://<api-client-id>/access_as_user`). `/ui-config.json` exposes public sign-in and dashboard settings. Store Azure service credentials server-side.
 5. Confirm the access token contains validated `tid`, `oid` (or name identifier), and `roles` claims. Reviewers need `Assistant.Reviewer`; query submitters/readers need `Assistant.User`.
 6. Test no-token, wrong-tenant, missing-role, and same-user review rejection. Missing Entra configuration deliberately fails closed.
 
@@ -27,7 +27,9 @@ Do not use a client secret for API callers. Use managed identity/workload identi
 
 ## 3. Configure retrieval and document ingestion
 
-Local retrieval defaults to `Assistant:RetrievalProvider=PostgreSql`. PostgreSQL stores `knowledge_documents`, `knowledge_chunks`, and vectors in `REAL[]`; the application combines cosine similarity with PostgreSQL full-text rank. The local top-K default is five to fit the default Ollama model context; adjust only after validating latency and grounded-answer quality. The Documents menu and `/api/documents` endpoints support reviewer-authorized batch ingestion, reindex, listing, and deletion. The API accepts XML, TXT, and Markdown files up to 15 MB each (100 files per batch). Reuploading a source with the same tenant-scoped source URI replaces its content and chunks; SHA-256 checksums identify content changes. Reindex replaces all chunks/vectors transactionally.
+Local retrieval defaults to `Assistant:RetrievalProvider=PostgreSql`. PostgreSQL stores document embeddings in `REAL[]` and ranks matches using cosine similarity and full-text rank. Top-K defaults to five and the similarity floor defaults to 0.50. Explicit Title 12 references narrow retrieval to the named sections. Keep original XML for section and paragraph indexing. Validate latency and grounding before tuning retrieval.
+
+The reviewer can list, upload, reindex, and remove documents. Upload accepts XML, TXT, and Markdown, with limits of 100 files, 15 MiB per file, and 100 MiB per request. Reupload matches sources by tenant and source URI. SHA-256 identifies changes to the indexed file. The application saves each completed document independently, so the earlier documents in a batch can remain indexed if an operation ends partway through.
 
 To use Azure AI Search, set `Assistant:RetrievalProvider=AzureAISearch` and configure an index matching `id`, `title`, `content`, `sourceUri` (or `source`), `section`, `tenantId`, `allowedRoles`, and the configured vector field (default `contentVector`). Ensure filterability, vector profile, dimensions, and embedding model agree. The implementation sends full-text and vector queries with mandatory tenant/role filters.
 
@@ -43,18 +45,20 @@ The local prototype implements ingestion and tenant/role filtering, but does not
 
 ## 4. Configure the AI provider
 
-`Assistant:QueryTimeoutSeconds` controls the maximum time for a query to complete across retrieval, model calls, and audit. The default is 75 seconds. Requests that hit the limit stop and return a timeout message. Configure the gateway to permit NDJSON responses to flush immediately for `/api/assistant/queries/stream`.
+`Assistant:QueryTimeoutSeconds` controls the overall query deadline, including retrieval, model calls, and audit. The default is 75 seconds. `Assistant:OllamaEvidenceTimeoutSeconds` sets a 50-second default budget for the shared evidence call, subject to the overall deadline. On an incomplete or timed-out evidence call, the app can save the retrieved excerpts for review. An overall timeout ends the request with a timeout message. Configure gateways to flush NDJSON events as they arrive on `/api/assistant/queries/stream`.
 
-The default provider is local Ollama. Install Ollama, then pull the configured models:
+The default provider is local Ollama. On Windows, open the Ollama app from Start. It serves its API in the background once running. Pull the configured models once, then use the dashboard for questions. [Ollama for Windows](https://docs.ollama.com/windows)
 
 ```powershell
 ollama pull qwen3:1.7b
 ollama pull nomic-embed-text
 ```
 
-When running the API directly on the host, `Assistant:OllamaEndpoint` defaults to `http://localhost:11434`. Compose runs an Ollama service at `http://ollama:11434`; after starting Compose, pull models with `docker compose exec ollama ollama pull qwen3:1.7b` and `docker compose exec ollama ollama pull nomic-embed-text`. These models are downloaded separately from the container image and retained in the `ollama-data` volume. Local inference needs adequate memory/compute; model performance and quality vary.
+For the host app, `Assistant:OllamaEndpoint` defaults to `http://localhost:11434`. Use one Ollama server on that port. When running the API and Ollama in Compose, the API connects to `http://ollama:11434`. Start the service and pull models with `docker compose exec ollama ollama pull qwen3:1.7b` and `docker compose exec ollama ollama pull nomic-embed-text`. Compose retains the downloaded models in the `ollama-data` volume.
 
 Ollama is used for chat and document/query embeddings. `nomic-embed-text` produces 768-dimensional vectors in the default configuration. PostgreSQL stores vectors in `REAL[]`; changing the embedding model requires reindexing all sources. When using Azure AI Search, configure its vector field to the model's dimensions and use the same model for ingestion and queries.
+
+For slow runs, check **Live agent activity** to identify the waiting step. Native Ollama completion logs show load time, prompt processing and generation times, token counts, and finish reason. The evidence roles share one call on Ollama. Use `ollama ps` to inspect model placement and `/health/ready` to confirm the selected dependencies are reachable. Readiness does not measure inference latency.
 
 To switch to Azure OpenAI, set `Assistant:AiProvider` to `AzureOpenAI` and configure the endpoint and deployments. To switch retrieval independently, set `Assistant:RetrievalProvider` to `AzureAISearch` and configure the Search endpoint, index, vector field, and ACL fields. `DefaultAzureCredential` authenticates Azure calls; no Azure API key is required or checked in.
 
@@ -68,23 +72,13 @@ Set `Assistant:PostgreSqlConnectionString` through a secure secret provider or w
 
 ## 6. Local developer configuration
 
-After creating resources and granting your developer identity the required roles, run `az login`, then use user-secrets from the application project directory:
+For the Windows host demo, follow [Local setup](../README.md#local-setup) to start PostgreSQL and Ollama, build the browser bundle, and configure the connection string. Run the `http` launch profile from your IDE or launch the project from its directory:
 
 ```powershell
-dotnet user-secrets set "Authentication:EnableDevelopmentAuthentication" "true"
-dotnet user-secrets set "Assistant:AiProvider" "Ollama"
-dotnet user-secrets set "Assistant:OllamaEndpoint" "http://localhost:11434"
-dotnet user-secrets set "Assistant:OllamaChatModel" "qwen3:1.7b"
-dotnet user-secrets set "Assistant:OllamaEmbeddingModel" "nomic-embed-text"
-dotnet user-secrets set "Assistant:RetrievalProvider" "PostgreSql"
-dotnet user-secrets set "Assistant:PostgreSqlConnectionString" "<local-or-development-connection-string>"
-.\scripts\download-ecfr-corpus.ps1
-npm ci
-npm run build
-dotnet run
+dotnet run --project Banking-Multi-Agent-Assistant.csproj --launch-profile http
 ```
 
-The local Development authentication setting above is only a workstation convenience. Remove it and configure the Entra settings from section 2 before deploying or sharing the app. Set `Assistant:SearchContentVectorField` only if the index vector field has a different approved name. Tune `Assistant:RetrievalTopK` and `Assistant:HumanReviewConfidenceThreshold` only after evaluation on a representative, approved corpus; the confidence score is a heuristic and not a probability.
+Open [the dashboard](http://localhost:5069/) and use the [demo questions](architecture.md#demo-questions) to check evidence and review. When developing against Azure services, provision access for your identity and sign in with `az login`. Configure the Entra settings from section 2 before sharing the app.
 
 For local PostgreSQL only, copy `.env.example` to `.env`, replace the placeholder password with a strong throwaway local password, and run `docker compose up -d postgres`. The schema is applied only on the first initialization of the local data volume. Use a migration tool/client for changes to an existing volume; never delete data as a shortcut. Keep `.env` untracked.
 
@@ -94,7 +88,7 @@ Build with `docker build -t banking-assistant:local .`. The image runs as a non-
 
 The API requires valid Entra settings (or the explicit local Development identity), the selected AI provider, PostgreSQL, and an indexed corpus before grounded answers can be returned. Azure AI Search is required only when selected. `/health/live` confirms process liveness. `/health/ready` checks the database schema and installed Ollama models when selected. Verify cloud dependencies and an indexed sample with a pilot smoke test.
 
-For a two-account pilot, assign `Assistant.User` to the requester and `Assistant.Reviewer` to a distinct account in the same tenant. Ask a high-impact question, open the Review Desk from the reviewer account, decide with a rationale, then reopen the answer from **My requests** as the requester. The fixed local Development identity can exercise Q&A and document management. Set `ASSISTANT_TEST_OLLAMA_ENDPOINT` and `ASSISTANT_TEST_POSTGRES` before running `dotnet test` to enable the optional local service tests. The PostgreSQL test uses a temporary isolated schema.
+For a two-account pilot, assign `Assistant.User` to the requester and `Assistant.Reviewer` to a distinct account in the same tenant. Ask a high-impact question, open the Review Desk from the reviewer account, decide with a rationale, then reopen the answer from **My requests** as the requester. For the local Development demo on loopback, use **Open as demo reviewer** in My requests and switch back to **Demo requester** after deciding. Set `ASSISTANT_TEST_OLLAMA_ENDPOINT` and `ASSISTANT_TEST_POSTGRES` before running `dotnet test` to enable the optional local service tests. The PostgreSQL test uses a temporary isolated schema.
 
 ## 8. Production readiness still required
 

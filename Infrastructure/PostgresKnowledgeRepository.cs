@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using Banking_Multi_Agent_Assistant.Models;
 using Npgsql;
 using NpgsqlTypes;
@@ -238,7 +239,7 @@ public sealed class PostgresKnowledgeRepository(NpgsqlDataSource? dataSource, bo
         int topK,
         CancellationToken cancellationToken,
         string[]? sectionSources = null,
-        string[]? partSources = null)
+        IReadOnlyDictionary<string, string[]>? sectionParagraphs = null)
     {
         if (roles.Count == 0) return Array.Empty<RetrievedDocument>();
         var source = await RequireDataSourceAsync(cancellationToken);
@@ -249,14 +250,13 @@ public sealed class PostgresKnowledgeRepository(NpgsqlDataSource? dataSource, bo
             JOIN knowledge_documents d ON d.document_id = c.document_id AND d.tenant_id = c.tenant_id
             WHERE c.tenant_id = @tenant_id AND c.allowed_roles && @roles
                 AND (d.embedding_profile = @embedding_profile OR (d.embedding_profile IS NULL AND @allow_legacy))
-                AND (cardinality(@section_sources) = 0 OR c.source_uri = ANY(@section_sources) OR d.source_uri = ANY(@part_sources))
+                AND (cardinality(@section_sources) = 0 OR c.source_uri = ANY(@section_sources))
             """);
         command.Parameters.AddWithValue("query", query);
         command.Parameters.AddWithValue("tenant_id", tenantId);
         command.Parameters.AddWithValue("embedding_profile", embeddingProfile);
         command.Parameters.AddWithValue("allow_legacy", embeddingProfile == "Ollama:nomic-embed-text");
         command.Parameters.AddWithValue("section_sources", sectionSources ?? Array.Empty<string>());
-        command.Parameters.AddWithValue("part_sources", partSources ?? Array.Empty<string>());
         command.Parameters.Add(new NpgsqlParameter("roles", NpgsqlDbType.Array | NpgsqlDbType.Text)
         {
             Value = roles.Where(role => !string.IsNullOrWhiteSpace(role)).Distinct(StringComparer.Ordinal).ToArray()
@@ -271,20 +271,45 @@ public sealed class PostgresKnowledgeRepository(NpgsqlDataSource? dataSource, bo
             var semantic = CosineSimilarity(queryEmbedding, embedding);
             if (!double.IsFinite(semantic) || semantic < minimumCosineSimilarity) continue;
             var score = (0.85d * semantic) + (0.15d * reader.GetDouble(6));
+            var sourceUri = reader.GetString(3);
+            var content = reader.GetString(2);
+            var section = reader.GetString(4);
+            var exactParagraph = false;
+            if (sectionParagraphs?.TryGetValue(sourceUri, out var paragraphs) == true)
+            {
+                var (excerpt, labels) = GetParagraphExcerpts(content, paragraphs);
+                if (excerpt.Length == 0) continue;
+                content = excerpt;
+                section = $"{section} — {labels}";
+                exactParagraph = true;
+            }
             candidates.Add(new RetrievedDocument(
                 reader.GetInt64(0).ToString(System.Globalization.CultureInfo.InvariantCulture),
-                reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4),
-                Math.Round(score, 6), reader.GetString(7), semantic));
+                reader.GetString(1), content, sourceUri, section,
+                Math.Round(score, 6), reader.GetString(7), semantic, exactParagraph));
         }
 
         var ranked = candidates.OrderByDescending(document => document.SearchScore);
-        if (sectionSources is { Length: > 0 })
+        return (sectionSources is { Length: > 0 } ? ranked.DistinctBy(document => (document.Source, document.Section)) : ranked)
+            .Take(topK).ToArray();
+    }
+
+    private static (string Excerpt, string Labels) GetParagraphExcerpts(string content, string[] paragraphs)
+    {
+        var matches = Regex.Matches(content, @"(?<!\S)\([a-z]\)\s+(?=[A-Z]|\([0-9]+\))");
+        var excerpts = new List<string>();
+        var labels = new List<string>();
+        for (var index = 0; index < matches.Count; index++)
         {
-            var exact = ranked.Where(document => sectionSources.Contains(document.Source, StringComparer.Ordinal))
-                .DistinctBy(document => document.Source).Take(topK).ToArray();
-            if (exact.Length > 0) return exact;
+            var paragraph = matches[index].Value.Trim();
+            if (!paragraphs.Contains(paragraph, StringComparer.Ordinal)) continue;
+            var start = matches[index].Index;
+            var end = index + 1 < matches.Count ? matches[index + 1].Index : content.Length;
+            var excerpt = Regex.Replace(content[start..end], @"\s+\[[0-9]+\s+FR\b.*$", "").Trim();
+            excerpts.Add(excerpt);
+            labels.Add(paragraph);
         }
-        return ranked.Take(topK).ToArray();
+        return (string.Join(' ', excerpts), string.Join(", ", labels));
     }
 
     private async Task<NpgsqlDataSource> RequireDataSourceAsync(CancellationToken cancellationToken)

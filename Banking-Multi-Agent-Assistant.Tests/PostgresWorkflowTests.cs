@@ -39,7 +39,7 @@ public sealed class PostgresWorkflowTests
             const string xml = """
                 <ROOT TYPE="PART" N="1"><HEAD>Sample source</HEAD>
                 <ENTRY TYPE="SECTION" N="1.1"><HEAD>Section one</HEAD><P>Sample glossary entry.</P></ENTRY>
-                <ENTRY TYPE="SECTION" N="1.2"><HEAD>Section two</HEAD><P>Sample retention entry.</P></ENTRY></ROOT>
+                <ENTRY TYPE="SECTION" N="1.2"><HEAD>Section two</HEAD><P>(a) Sample retention entry.</P><P>(b) Retention records need a catalog.</P></ENTRY></ROOT>
                 """;
             using var content = new MemoryStream(Encoding.UTF8.GetBytes(xml));
             var file = new FormFile(content, 0, content.Length, "files", "title-12-part-1.xml");
@@ -67,6 +67,15 @@ public sealed class PostgresWorkflowTests
             var citedEvidence = await retrieval.RetrieveAsync("Find retention under 12 CFR §§ 1.1–1.3.",
                 owner.TenantId, owner.Roles, CancellationToken.None);
             Assert.AreEqual("https://www.ecfr.gov/current/title-12/section-1.2", citedEvidence.Single().Source);
+            Assert.IsEmpty(await retrieval.RetrieveAsync("Find retention under 12 CFR § 1.9.",
+                owner.TenantId, owner.Roles, CancellationToken.None));
+            var paragraph = (await retrieval.RetrieveAsync("Find retention under 12 CFR § 1.2(b).",
+                owner.TenantId, owner.Roles, CancellationToken.None)).Single();
+            Assert.AreEqual("(b) Retention records need a catalog.", paragraph.Content);
+            Assert.IsTrue(paragraph.ExactParagraph);
+            StringAssert.EndsWith(paragraph.Section, "(b)");
+            Assert.IsEmpty(await retrieval.RetrieveAsync("Find retention under 12 CFR § 1.2(c).",
+                owner.TenantId, owner.Roles, CancellationToken.None));
             Assert.IsTrue(evidence.All(chunk => !chunk.Content.Contains("Section one", StringComparison.Ordinal) ||
                 !chunk.Content.Contains("Section two", StringComparison.Ordinal)));
             Assert.IsEmpty(await retrieval.RetrieveAsync("unrelated", owner.TenantId, owner.Roles, CancellationToken.None));

@@ -20,6 +20,7 @@ public sealed class AssistantOptions
     public double HumanReviewConfidenceThreshold { get; set; } = 0.72;
     public int RetrievalTopK { get; set; } = 5;
     public int QueryTimeoutSeconds { get; set; } = 75;
+    public int OllamaEvidenceTimeoutSeconds { get; set; } = 50;
     public string ChatDeployment { get; set; } = string.Empty;
     public string EmbeddingDeployment { get; set; } = string.Empty;
     public string AzureOpenAIEndpoint { get; set; } = string.Empty;

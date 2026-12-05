@@ -10,7 +10,7 @@ The API is a grounded internal knowledge assistant, not a system of record or an
 
 Production should run in an approved private network. Microsoft Entra ID authenticates employees and issues application roles (`Assistant.User`, `Assistant.Reviewer`). The API derives the user and tenant from validated token claims, never from request data. Local PostgreSQL retrieval filters by tenant and indexed roles; the optional Azure AI Search backend applies equivalent tenant and role filters. Grant runtime identities only the selected store/model permissions. Keep PostgreSQL private and grant least privilege. Use managed identity, private endpoints, encryption at rest, TLS, retention controls, and regional data residency approved by the bank.
 
-For workstation development only, an explicit `Authentication:EnableDevelopmentAuthentication` setting enables a clearly labeled synthetic identity when running in the `Development` environment and Entra is not configured. It grants both app roles, is rejected at startup outside `Development`, and must never be enabled in shared or deployed environments. Without Entra or this local-only opt-in, protected endpoints fail closed. Local service configuration belongs in .NET user-secrets or environment variables, never checked-in settings.
+For workstation development, `Authentication:EnableDevelopmentAuthentication` enables a synthetic requester in `Development` with Entra unconfigured. On loopback, the dashboard also offers a distinct synthetic reviewer in the same demo tenant. Startup rejects the bypass outside `Development`. Shared environments require Entra. Local service credentials belong in .NET user-secrets or environment variables.
 
 ## Component view
 
@@ -21,19 +21,24 @@ flowchart LR
 	API --> O[Assistant orchestrator]
 	O --> Q[1. Query understanding]
 	O --> R[2. Retrieval]
-	R -->|query embedding| Model[Configured model provider: local Ollama or Azure OpenAI]
+	R -->|query embedding| Model[Ollama, OpenAI, or Azure OpenAI]
 	R -->|hybrid text + vector + tenant/role filter| Search[PostgreSQL local or Azure AI Search]
 	Documents[Reviewer document desk] -->|upload / reindex / delete| PG[(PostgreSQL: sources, chunks, REAL[] vectors, document audit)]
-	O --> C[3. Compliance assessment]
-	O --> Risk[4. Operational risk assessment]
-	O --> S[5. Evidence-grounded summary and citations]
+	O --> Local[Ollama shared evidence call]
+	O --> Cloud[Cloud evidence workflow]
+	Cloud --> C[Compliance assessment]
+	Cloud --> Risk[Operational risk assessment]
+	C --> S[Evidence-grounded summary and citations]
+	Risk --> S
 	Q --> Model
+	Local --> Model
 	C --> Model
 	Risk --> Model
 	S --> Model
 	O --> Audit[6. Audit and HITL policy]
 	Audit --> PG[(PostgreSQL: query state and append-only events)]
-	Employee -->|review pending high-impact answer| API
+	API -->|NDJSON step events and saved answer| Employee
+	Reviewer[Independent reviewer] -->|review pending answer| API
 ```
 
 ## Agent communication and orchestration
@@ -46,9 +51,9 @@ Agents return typed, bounded outputs. Documents and user text are passed as seri
 
 The dashboard first shows **Live agent activity** using the authenticated `POST /api/assistant/queries/stream` endpoint. It reads newline-delimited JSON events as steps start, finish, or are skipped. A final answer event follows the committed audit write. The original JSON endpoint remains available for API callers. Both query endpoints use `Assistant:QueryTimeoutSeconds` (75 seconds by default). The dashboard can stop a run by closing its stream.
 
-The shared Ollama evidence call has a 25-second budget. If it reaches that budget or returns an incomplete response, the result retains the retrieved excerpts, marks the unfinished steps, and requires independent review.
+The shared Ollama evidence call has a 50-second default budget (`Assistant:OllamaEvidenceTimeoutSeconds`), within the overall query limit. It requests compact structured output. On a timeout or incomplete response, the result retains the retrieved excerpts, marks the unfinished steps, and requires independent review. Native Ollama timing logs report prompt processing, generation, and model loading without logging question or answer content.
 
-For explicit Title 12 section citations, PostgreSQL searches the cited parts under the same access and similarity filters. It prioritizes the top excerpt per exact section. Older indexes can still return relevant excerpts from the same part. The general hybrid search is available as a fallback when the narrower search yields no evidence.
+For explicit Title 12 section citations, PostgreSQL searches those sections under the same access and similarity filters and returns the top excerpt per matching section. For named first-level lettered paragraphs, it sends only the matching paragraph text to the model. For a single matching paragraph, the local answer quotes the excerpt directly when the model finds it supports an answer. Reupload legacy flattened XML to enable section searches for those sources. The general hybrid search applies when the question does not name a Title 12 section.
 
 The evidence score reflects the strongest PostgreSQL cosine similarity among accepted results. PostgreSQL first filters chunks by tenant, role, embedding profile, and the configured cosine floor. Azure AI Search rank cannot be compared directly with this similarity, so its answers require review under the default policy. Calibrate similarity and review thresholds using an approved evaluation set before relying on them for a pilot.
 
@@ -131,7 +136,7 @@ sequenceDiagram
 
 ## Failure handling and observability
 
-Missing configuration returns 503 with a trace ID; unknown failures are logged with a trace ID and return a generic 500. No prompt, question, or answer is written to application logs. PostgreSQL persistence is required to return success. Add production OpenTelemetry traces/metrics, Azure Monitor alerts, service-level objectives, retry/backoff policies for transient Azure errors, circuit breakers, quotas, content filtering, and redacted telemetry under the bank's standards. Do not retry non-idempotent review updates without an idempotency strategy.
+The synchronous query endpoint returns 503 for missing dependencies, 504 when the overall query times out, and a generic 500 with a trace ID for unexpected failures. Once the streaming endpoint starts its response, it sends failures as `error` events. PostgreSQL persistence is required before an answer is returned. The Ollama timing logs capture model timing and token counts. Apply the bank's standards for production telemetry, retention, redaction, alerts, quotas, and transient-error handling.
 
 ## Repository structure
 
@@ -144,6 +149,7 @@ Models/AssistantContracts.cs              API and agent data contracts
 Services/AssistantAbstractions.cs          Agent and repository boundaries
 Services/AssistantOptions.cs               Deployment configuration
 Services/BankingAgents.cs                  Five analysis agents and orchestration
+Services/OllamaEvidenceAgent.cs            Shared local evidence call and citation checks
 Services/AuditAgent.cs                     Deterministic audit recording agent
 database/schema.pgsql                      PostgreSQL schema and immutable audit events
 docs/architecture.md                       Architecture, sequence, and security model
@@ -157,13 +163,14 @@ Dockerfile, docker-compose.yml             Container and local PostgreSQL deploy
 
 ## API contracts
 
-Outside local Development mode, protected APIs require a valid Entra bearer token. Query submission requires `Assistant.User`; review and all `/api/documents` management endpoints require `Assistant.Reviewer`. In opted-in local Development mode only, a synthetic identity supplies both roles without an Entra token.
+Outside local Development mode, protected APIs require a valid Entra bearer token. Query submission requires `Assistant.User`; review and all `/api/documents` management endpoints require `Assistant.Reviewer`. On loopback with opted-in Development authentication and no Entra configuration, the dashboard can switch between the existing synthetic requester and a separate synthetic reviewer. The reviewer uses the same independent-review endpoint and tenant and ownership checks.
 
 | Method | Route | Request | Result |
 |---|---|---|---|
-| POST | `/api/assistant/queries` | `{"question":"Which approval is required for a high-risk payment exception?"}` | `AssistantAnswer`: `queryId`, `intent`, `topics[]`, `answer`, `confidenceScore`, `confidenceMethod`, `requiresHumanReview`, `reviewReason`, `status`, `complianceAssessment` and `riskAssessment` (`summary`, `flags[]`), `citations[]` (`reference`, `documentId`, `title`, `source`, `section`, `searchScore`), `createdAt` |
+| POST | `/api/assistant/queries` | `{"question":"What does 12 CFR section 1.5(c) say about examination records?"}` | Saved `AssistantAnswer` with evidence, review state, assessments, and workflow metadata |
+| POST | `/api/assistant/queries/stream` | Same question payload | `application/x-ndjson` with `step` events and a terminal `answer` or `error` event |
 | GET | `/api/documents` | none | Tenant-scoped indexed document metadata; requires `Assistant.Reviewer` |
-| POST | `/api/documents` | multipart `files` (XML, TXT, Markdown) | Batch index result; max 100 files, 15 MB each; reviewer role required |
+| POST | `/api/documents` | multipart `files` (XML, TXT, Markdown) | Batch index result. Limits are 100 files, 15 MB per file, and 100 MB for the request |
 | POST | `/api/documents/reindex` | none | Rebuilds the tenant's stored embeddings and chunks; reviewer role required |
 | DELETE | `/api/documents/{documentId}` | none | Deletes the source and cascades to its chunks/vectors; reviewer role required |
 | GET | `/api/assistant/queries/{queryId}` | none | Caller-owned answer/status; 404 when not owned or absent |
@@ -171,14 +178,32 @@ Outside local Development mode, protected APIs require a valid Entra bearer toke
 | GET | `/api/assistant/queries` | none | Up to 50 recent requests owned by the caller |
 | POST | `/api/assistant/queries/{queryId}/review` | `{"approve":true,"rationale":"Verified the section cited."}` | 204 on transition, 409 if absent/not pending/tenant mismatch/self-review |
 
-Questions are limited to 4,000 characters. The response confidence method states explicitly that the score is heuristic. The API never accepts tenant, user, ACL, or document filters from the caller. The public `/ui-config.json` endpoint exposes only the Entra tenant, SPA client ID, and delegated API scope needed by the browser; it never exposes secrets.
+Questions accept 5–4,000 characters, and optional review rationales accept up to 1,000. A saved `AssistantAnswer` includes `queryId`, `status`, `reviewReason`, `reviewRationale`, `reviewedAt`, the answer text, the evidence score, and `agentRun`. Its `citations` carry the reference, document ID, title, source URL, section, search score, and any stored excerpt and source version. Older saved answers can lack the workflow or newer citation fields.
 
-## Example scenarios
+Each stream line is one JSON object. `step` includes `step.name`, `step.status`, optional `step.elapsedMilliseconds`, and `step.sharedModelCall`. `answer` includes the persisted `answer` object. `error` includes `message`. The browser can close the stream to request cancellation. The public `/ui-config.json` exposes browser sign-in identifiers, provider names, and demo-mode flags. AI keys and database credentials stay server-side.
 
-1. **Compliance policy lookup:** “What evidence must accompany a sanctions-screening override?” Retrieval returns current policy chunks the user may access. Compliance checks obligations, Risk highlights override/control risks, and the summary cites each claim. Any flags send the answer to review.
-2. **Operational SOP:** “What is the escalation path when a payment reconciliation misses cutoff?” The answer summarizes retrieved SOP steps and identifies cited document sections. An unsupported or low-evidence answer is abstained/escalated, not completed by inference.
-3. **Regulatory circular comparison:** “What changed in the latest circular affecting our onboarding controls?” Retrieval is tenant/role scoped; the assistant cites indexed circular versions and calls out that Legal/Compliance must validate applicability. High impact requires approval.
-4. **Access boundary:** An employee asks for a restricted risk document. The Search ACL filter excludes it; the response does not reveal the title or whether that document exists.
+## Demo questions
+
+Index original eCFR XML before asking for exact sections. The first three questions and the first two tougher scenarios use Part 1. The remaining scenarios identify the extra parts they need. Each scenario uses a fictional bank and is an evaluation prompt.
+
+### Quick checks
+
+1. “Under 12 CFR § 1.5(c), what records must a national bank keep available for examination? Cite the supporting excerpt.” Check that the cited excerpt is paragraph (c) and that the answer stays within it.
+2. “Under 12 CFR § 1.6, what restriction applies when an issuer can convert a security into stock at its option?” Check that the cited section is § 1.6 and that the answer preserves who holds the option.
+3. “What is the purpose and scope of 12 CFR § 1.1? Give me a short answer with citations.” Watch query understanding and retrieval start, then inspect the saved workflow.
+
+### Tougher scenarios
+
+1. “A national bank with $100 million in capital and surplus holds $7 million of a Type III security directly and estimates a $2 million pro rata interest through a fund. It proposes another $3 million purchase, and the issuer's credit file is stale. Use 12 CFR §§ 1.3, 1.4 and 1.5. Show the assumptions behind the exposure calculation, explain what information could affect the result, and list checks or records a reviewer would need. Cite each claim and identify any requested section the index did not supply.” Check the arithmetic, source coverage, missing facts, and review reason.
+2. “A bank bought a security within its limit. Capital later fell, and two issuers in the portfolio merged. Using 12 CFR §§ 1.4 and 1.8, separate what the bank should recalculate from what it should document about the existing position. Identify the dates and facts that are missing.” Check that the answer distinguishes the original acquisition and subsequent changes.
+3. “A community bank is evaluating whether it qualifies for a capital framework election. Using 12 CFR §§ 3.10 and 3.12, compare the baseline and election framework, and list the facts you would need before applying either to the bank. Cite the supporting excerpts.” Index Part 3. Check that the answer distinguishes the frameworks and treats unprovided eligibility details as unknown.
+4. “A bank is considering a discretionary fiduciary account that may invest with a bank affiliate. Using 12 CFR §§ 9.6, 9.8, 9.9 and 9.12, map the pre-acceptance, recordkeeping, audit, and conflict checks. Which parts of your answer depend on facts we haven't supplied?” Index Part 9. Check that each cited passage supports the step it is attached to.
+
+### Abstention and review
+
+- **Missing section.** “What does 12 CFR § 1.9999 require for an investment approval? Answer only from that section.” With the starter corpus, expect retrieval to show **No evidence**, the assessments and summarization to be skipped, and the run to be saved for review.
+- **Missing internal procedure.** “Which specific employee approves a late payment reconciliation exception at our bank? Cite our internal procedure.” The public corpus has no bank-specific procedure. Check that the answer avoids inventing a person, team, or approval path.
+- **Independent review.** Open the missing-section result as the requester. In **My requests**, choose **Open as demo reviewer**. In **Review desk**, select the pending result and record a decision with a rationale. Switch back to **Demo requester** and reopen the result to verify that the decision appears. In an Entra deployment, use a distinct authorized reviewer account in the same tenant.
 
 ## Azure deployment checklist
 

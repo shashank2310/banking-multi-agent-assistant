@@ -6,6 +6,7 @@ const state = {
   account: null,
   accessToken: null,
   activeView: "workspace",
+  demoRole: "requester",
   queryController: null,
   busy: false
 };
@@ -52,10 +53,13 @@ function setBusy(isBusy) {
     ? '<span>Running agents…</span><span class="loading-dot" aria-hidden="true">•••</span>'
     : '<span>Find an answer</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
   $("question-input").disabled = isBusy;
+  $("demo-role").disabled = isBusy;
+  $("switch-to-reviewer").disabled = isBusy;
 }
 
 function showView(name) {
   if (!Object.hasOwn(viewTitles, name)) return;
+  if (state.demoRole === "reviewer" && (name === "workspace" || name === "history")) name = "reviews";
   hideError();
   state.activeView = name;
   Object.keys(viewTitles).forEach((view) => $(`${view}-view`).classList.toggle("hidden", name !== view));
@@ -83,9 +87,7 @@ async function loadConfig() {
   $("model-label").textContent = providerLabels[state.config.aiProvider] || "Knowledge assistant";
 
   if (state.config.authMode === "development" && state.config.configured) {
-    state.account = { name: "Local developer" };
-    setSignedIn(state.account);
-    $("sign-out-button").classList.add("hidden");
+    setDemoRole(state.config.canSwitchDemoRole && sessionStorage.getItem("assistant-demo-role") === "reviewer" ? "reviewer" : "requester");
     $("setup-banner").querySelector("strong").textContent = "Development-only authentication";
     $("setup-message").textContent = state.config.message;
     $("setup-banner").classList.remove("hidden");
@@ -129,6 +131,24 @@ async function loadConfig() {
     setConnection("Sign-in setup needed", "error");
     console.error("Entra initialization failed", error);
   }
+}
+
+function setDemoRole(role, view) {
+  if (!state.config?.canSwitchDemoRole) role = "requester";
+  const reviewer = role === "reviewer";
+  state.demoRole = role;
+  state.account = { name: reviewer ? "Demo reviewer" : "Demo requester" };
+  setSignedIn(state.account);
+  $("sign-out-button").classList.add("hidden");
+  if (state.config.canSwitchDemoRole) {
+    sessionStorage.setItem("assistant-demo-role", role);
+    $("identity-chip").classList.add("hidden");
+    $("demo-role").classList.remove("hidden");
+    $("demo-role").value = role;
+  }
+  $("switch-to-reviewer").classList.toggle("hidden", reviewer || !state.config.canSwitchDemoRole);
+  for (const name of ["workspace", "history"]) document.querySelector(`[data-view="${name}"]`).classList.toggle("hidden", reviewer);
+  showView(view || (reviewer ? "reviews" : "workspace"));
 }
 
 function setSignedIn(account) {
@@ -206,6 +226,7 @@ async function apiResponse(url, options = {}) {
   const token = await getAccessToken();
   const headers = new Headers(options.headers || {});
   if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (state.config?.canSwitchDemoRole && state.demoRole === "reviewer") headers.set("X-Assistant-Demo-Role", "reviewer");
   if (options.body && !(options.body instanceof FormData)) headers.set("Content-Type", "application/json");
   const response = await fetch(url, { ...options, headers, cache: "no-store" });
   if (account !== state.account) throw new Error("The sign-in session changed. Try the request again.");
@@ -368,6 +389,9 @@ function renderAgentActivity(answer, expanded) {
 function safeSourceLink(source) {
   try {
     const url = new URL(source);
+    if (url.origin === "https://www.ecfr.gov") {
+      url.pathname = url.pathname.replace(/^\/current\/title-12\/part\/(\d+)$/, "/current/title-12/part-$1");
+    }
     return url.protocol === "https:" ? url.href : null;
   } catch { return null; }
 }
@@ -632,6 +656,8 @@ async function openRequest(button) {
 $("sign-in-button").addEventListener("click", signIn);
 $("sign-out-button").addEventListener("click", signOut);
 $("ask-button").addEventListener("click", askQuestion);
+$("demo-role").addEventListener("change", (event) => setDemoRole(event.target.value, event.target.value === "requester" ? "history" : "reviews"));
+$("switch-to-reviewer").addEventListener("click", () => setDemoRole("reviewer", "reviews"));
 $("stop-query").addEventListener("click", () => state.queryController?.abort());
 $("question-input").addEventListener("input", (event) => {
   $("question-length").textContent = `${event.target.value.length} / 4000`;

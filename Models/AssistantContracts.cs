@@ -54,7 +54,8 @@ public sealed record RetrievedDocument(
     string? Section,
     double SearchScore,
     string? SourceVersion = null,
-    double? Relevance = null);
+    double? Relevance = null,
+    bool ExactParagraph = false);
 
 public sealed record AssistantIdentity(string UserId, string TenantId, string[] Roles)
 {

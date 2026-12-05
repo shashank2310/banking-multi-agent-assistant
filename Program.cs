@@ -14,6 +14,8 @@ if (!double.IsFinite(assistantOptions.MinimumCosineSimilarity) || assistantOptio
     throw new InvalidOperationException("Assistant:MinimumCosineSimilarity must be greater than zero and at most one.");
 if (assistantOptions.QueryTimeoutSeconds is < 1 or > 300)
     throw new InvalidOperationException("Assistant:QueryTimeoutSeconds must be between 1 and 300.");
+if (assistantOptions.OllamaEvidenceTimeoutSeconds is < 1 or > 300)
+    throw new InvalidOperationException("Assistant:OllamaEvidenceTimeoutSeconds must be between 1 and 300.");
 builder.Services.Configure<AssistantOptions>(builder.Configuration.GetSection(AssistantOptions.SectionName));
 builder.Services.AddControllers();
 builder.Services.AddOpenApi();
@@ -69,7 +71,8 @@ builder.Services.AddAuthorization(authorization =>
 });
 
 var kernelBuilder = Kernel.CreateBuilder();
-switch (assistantOptions.AiProvider.Trim())
+var aiProvider = assistantOptions.AiProvider.Trim();
+switch (aiProvider)
 {
     case "Ollama":
         if (!Uri.TryCreate(assistantOptions.OllamaEndpoint, UriKind.Absolute, out var ollamaEndpoint) ||
@@ -78,16 +81,12 @@ switch (assistantOptions.AiProvider.Trim())
         {
             throw new InvalidOperationException("Configure a valid Assistant:OllamaEndpoint and Assistant:OllamaChatModel.");
         }
-        var chatHandler = new OllamaChatCompatibilityHandler(assistantOptions.OllamaEndpoint)
-        {
-            InnerHandler = new HttpClientHandler()
-        };
-        var chatHttpClient = new HttpClient(chatHandler) { Timeout = TimeSpan.FromMinutes(5) };
-        kernelBuilder.AddOpenAIChatCompletion(
-            assistantOptions.OllamaChatModel,
-            new Uri(ollamaEndpoint, "v1"),
-            apiKey: "ollama",
-            httpClient: chatHttpClient);
+        builder.Services.AddHttpClient("ollama-chat", client => client.Timeout = TimeSpan.FromMinutes(5))
+            .AddHttpMessageHandler(services => new OllamaChatCompatibilityHandler(assistantOptions.OllamaEndpoint,
+                services.GetRequiredService<ILogger<OllamaChatCompatibilityHandler>>()));
+        builder.Services.AddSingleton(services => kernelBuilder.AddOpenAIChatCompletion(
+            assistantOptions.OllamaChatModel, new Uri(ollamaEndpoint, "v1"), apiKey: "ollama",
+            httpClient: services.GetRequiredService<IHttpClientFactory>().CreateClient("ollama-chat")).Build());
         builder.Services.AddHttpClient<OllamaQueryEmbeddingService>();
         builder.Services.AddHttpClient(nameof(OllamaReadinessCheck), client => client.Timeout = TimeSpan.FromSeconds(5));
         builder.Services.AddHealthChecks().AddCheck<OllamaReadinessCheck>("ollama");
@@ -119,7 +118,7 @@ switch (assistantOptions.AiProvider.Trim())
     default:
         throw new InvalidOperationException("Assistant:AiProvider must be 'Ollama', 'OpenAI', or 'AzureOpenAI'.");
 }
-builder.Services.AddSingleton(kernelBuilder.Build());
+if (aiProvider != "Ollama") builder.Services.AddSingleton(kernelBuilder.Build());
 
 if (!string.IsNullOrWhiteSpace(assistantOptions.PostgreSqlConnectionString))
 {
@@ -177,7 +176,7 @@ app.UseRateLimiter();
 app.UseAuthorization();
 app.MapGet("/health/live", () => Results.Ok(new { status = "alive" })).AllowAnonymous();
 app.MapHealthChecks("/health/ready").AllowAnonymous();
-app.MapGet("/ui-config.json", (IConfiguration configuration, IWebHostEnvironment environment) =>
+app.MapGet("/ui-config.json", (IConfiguration configuration, IWebHostEnvironment environment, HttpContext context) =>
 {
     var clientId = configuration["AzureAd:UiClientId"];
     var apiScope = configuration["AzureAd:UiApiScope"];
@@ -190,6 +189,7 @@ app.MapGet("/ui-config.json", (IConfiguration configuration, IWebHostEnvironment
     {
         configured = entraUiConfigured || developmentAuthentication,
         authMode = developmentAuthentication ? "development" : "entra",
+        canSwitchDemoRole = developmentAuthentication && DevelopmentAuthenticationHandler.IsLoopback(context),
         aiProvider = assistantOptions.AiProvider,
         retrievalProvider = assistantOptions.RetrievalProvider,
         clientId,

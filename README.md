@@ -10,6 +10,7 @@ Do not commit credentials, internal documents, customer/employee data, private e
 - [Architecture and sequence diagrams, agent flow, API contracts, database design, and scenarios](docs/architecture.md)
 - [Deployment and configuration guide](docs/deployment-guide.md)
 - [Starter corpus sources and attribution](docs/data-sources.md)
+- [Demo questions and expected workflow checks](docs/architecture.md#demo-questions)
 
 The diagrams describe a reference design. A local reviewer-gated ingestion flow is implemented; production document approval, source governance, fine-grained ACL synchronization, Azure resources, Entra assignments, and production controls must be configured and reviewed separately.
 
@@ -22,13 +23,14 @@ Agent responsibilities:
 5. **Summarization** — produces an advisory summary grounded in evidence with citation markers.
 6. **Audit** — persists decision metadata, citation IDs, state transitions, and review outcomes; does not store chain-of-thought or raw questions in audit events.
 
-Compliance and Risk assessments run concurrently. Weak PostgreSQL matches are excluded, and the assistant abstains when the remaining evidence cannot support an answer. High-impact requests, concern flags, and evidence scores below threshold require independent review. **My requests** shows recent answers and their review decisions. Evidence cards show indexed excerpts, source sections when available, and document checksums for local sources.
+Query understanding and retrieval start concurrently. With Ollama, one evidence call produces the Compliance, Risk, and Summarization outputs. With a cloud provider, Compliance and Risk run concurrently before Summarization. The dashboard streams step status and timing during the run and saves the workflow with the answer. High-impact requests, concern flags, weak evidence, and abstentions require independent review. **My requests** shows the requester's saved answers and review decisions.
 
 ## Requirements
 
 - .NET 10 SDK and Node.js 22+ (to build the pinned MSAL browser bundle)
 - Docker Desktop / Docker Engine for local PostgreSQL
-- Ollama for local chat and embeddings (default), or Azure OpenAI when selected; local PostgreSQL for hybrid lexical/vector retrieval and audit state
+- Ollama for local chat and embeddings by default, or OpenAI or Azure OpenAI when selected
+- PostgreSQL for the default retrieval index and audit state
 - Azure AI Search only when `Assistant:RetrievalProvider=AzureAISearch`; Entra app registration and roles for shared/deployed use (local Development can use the explicit synthetic identity)
 - A developer identity (`az login`) or managed identity for Azure services when selected
 
@@ -36,41 +38,38 @@ Model deployment names are configuration values: select deployments approved by 
 
 ## Local setup
 
-1. Start local PostgreSQL and Ollama, then download the configured models:
+1. Copy `.env.example` to `.env` if you do not already have one, set a local PostgreSQL password, and start PostgreSQL:
 
    ```powershell
-   docker compose up -d postgres ollama
-   docker compose exec ollama ollama pull qwen3:1.7b
-   docker compose exec ollama ollama pull nomic-embed-text
+   docker compose up -d --wait postgres
    ```
 
-   For an API running on the host, PostgreSQL is at `127.0.0.1:55432` and Ollama is at `http://localhost:11434`. The app creates its local knowledge tables on first use; `database/schema.pgsql` is the controlled-deployment schema reference.
-2. Download the starter source corpus and bundle the UI:
+   The host app connects to PostgreSQL at `127.0.0.1:55432`. Compose applies `database/schema.pgsql` on a fresh database volume.
+2. On Windows, open Ollama from Start to run its API in the background. Pull the two models on first setup. Once installed, the Windows app can serve them without an open PowerShell window. [Ollama for Windows](https://docs.ollama.com/windows)
 
    ```powershell
-   .\scripts\download-ecfr-corpus.ps1
+   ollama pull qwen3:1.7b
+   ollama pull nomic-embed-text
+   ```
+
+   For containerized Ollama, follow the [deployment guide](docs/deployment-guide.md#4-configure-the-ai-provider) instead of starting a second service on port 11434.
+3. Build the dashboard, configure the host app with .NET user-secrets, and launch the loopback HTTP profile. Use the same database name, username, and password as in `.env`.
+
+   ```powershell
    npm ci
    npm run build
+   dotnet user-secrets set "Authentication:EnableDevelopmentAuthentication" "true"
+   dotnet user-secrets set "Assistant:PostgreSqlConnectionString" "Host=127.0.0.1;Port=55432;Database=banking_assistant;Username=assistant_app;Password=<local-password>"
+   dotnet run --project Banking-Multi-Agent-Assistant.csproj --launch-profile http
    ```
 
-   The downloader saves 51 official U.S. Title 12 CFR parts to ignored `data/public-corpus`. In Documents, select all downloaded XML files and choose **Index selected**. Indexing can take a long time on CPU; completed documents are saved individually, so repeat the upload after an interruption to resume.
-3. Set local configuration using user-secrets or environment variables; never place credentials in `appsettings*.json`:
+4. Open the [dashboard](http://localhost:5069/). In **Documents**, upload `data/public-corpus/title-12-part-1.xml` and choose **Index selected**. Part 1 is enough for the basic demo. Use the [corpus guide](docs/data-sources.md) to add Parts 3 and 9 or the full starter set. Reupload original XML for any sources indexed by older versions without section metadata.
 
-   ```powershell
-   # Local-only bypass. Do not use this setting outside Development.
-   dotnet user-secrets set "Authentication:EnableDevelopmentAuthentication" "true"
-   dotnet user-secrets set "Assistant:AiProvider" "Ollama"
-   dotnet user-secrets set "Assistant:OllamaEndpoint" "http://localhost:11434"
-   dotnet user-secrets set "Assistant:OllamaChatModel" "qwen3:1.7b"
-   dotnet user-secrets set "Assistant:OllamaEmbeddingModel" "nomic-embed-text"
-   dotnet user-secrets set "Assistant:RetrievalProvider" "PostgreSql"
-   dotnet user-secrets set "Assistant:SearchIndex" "<index-name>"
-   dotnet user-secrets set "Assistant:PostgreSqlConnectionString" "Host=127.0.0.1;Port=55432;Database=banking_assistant;Username=<user>;Password=<secret>"
-       dotnet run
-       ```
-   4. For local-only testing without Entra, use the opt-in Development identity. It grants both app roles and is rejected outside Development. Configure Entra before shared/deployed use. A missing selected AI provider or PostgreSQL service returns an explicit error rather than simulated success.
+The Development identities are for loopback demos with Entra unconfigured. The Compose API runs in Production mode and requires Entra for protected endpoints. Supply workload identity for any Azure services in its deployment environment.
 
-To start the sample API and database with Docker Compose, copy `.env.example` to `.env`, supply the database password and Azure settings, then run `docker compose up --build`. The API container must be given a secure workload identity in its actual runtime; do not inject long-lived production credentials into Compose or GitHub Actions.
+## Try the demo
+
+Ask “Under 12 CFR § 1.5(c), what records must a national bank keep available for examination? Cite the supporting excerpt.” Watch **Live agent activity** and check that the citation shows the requested paragraph. For a pending result, open **My requests → Open as demo reviewer**, record a decision in **Review desk**, then switch back to **Demo requester** to see the decision and rationale. [More demo questions and checks](docs/architecture.md#demo-questions)
 
 ## Configuration
 
@@ -90,6 +89,8 @@ To start the sample API and database with Docker Compose, copy `.env.example` to
 | `Assistant:SearchContentVectorField` | Search vector field (must match the embedding dimensions) |
 | `Assistant:PostgreSqlConnectionString` | PostgreSQL connection; successful responses require durable audit writes |
 | `Assistant:RetrievalTopK` | Maximum retrieved chunks (default 5) |
+| `Assistant:QueryTimeoutSeconds` | Overall query deadline (default 75 seconds) |
+| `Assistant:OllamaEvidenceTimeoutSeconds` | Shared Ollama evidence-call budget (default 50 seconds, bounded by the overall query deadline) |
 | `Assistant:HumanReviewConfidenceThreshold` | Heuristic score below which human review is required (default 0.72) |
 
 Use managed identity and private networking in Azure. Azure OpenAI and Azure AI Search use `DefaultAzureCredential`. The optional OpenAI API key stays server-side. Ollama remains active unless the provider selection is changed.
@@ -109,9 +110,9 @@ Ollama provides agent chat through `/api/chat` and document/query embeddings thr
 ```powershell
 npm ci
 npm run build
-dotnet restore
-dotnet build --configuration Release
-dotnet test --configuration Release
+dotnet restore Banking-Multi-Agent-Assistant.slnx
+dotnet build Banking-Multi-Agent-Assistant.slnx --configuration Release --no-restore
+dotnet test Banking-Multi-Agent-Assistant.slnx --configuration Release --no-build
 ```
 
 Container build (the Dockerfile builds the pinned browser bundle):

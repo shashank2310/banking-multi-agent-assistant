@@ -1,11 +1,12 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using System.Net.Http.Json;
 
 namespace Banking_Multi_Agent_Assistant.Infrastructure;
 
-public sealed class OllamaChatCompatibilityHandler(string ollamaEndpoint) : DelegatingHandler
+public sealed class OllamaChatCompatibilityHandler(string ollamaEndpoint, ILogger<OllamaChatCompatibilityHandler>? logger = null) : DelegatingHandler
 {
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
@@ -45,6 +46,11 @@ public sealed class OllamaChatCompatibilityHandler(string ollamaEndpoint) : Dele
         if (nativeResponse.Message is null)
             throw new InvalidDataException("Ollama returned no assistant message.");
 
+        logger?.LogInformation("Ollama {Model} completed with {FinishReason} in {TotalMs:F0} ms (load {LoadMs:F0} ms, prompt {PromptTokens} tokens in {PromptMs:F0} ms, output {OutputTokens} tokens in {OutputMs:F0} ms).",
+            nativeResponse.Model, nativeResponse.DoneReason, nativeResponse.TotalDuration / 1_000_000d,
+            nativeResponse.LoadDuration / 1_000_000d, nativeResponse.PromptEvalCount, nativeResponse.PromptEvalDuration / 1_000_000d,
+            nativeResponse.EvalCount, nativeResponse.EvalDuration / 1_000_000d);
+
         var openAiResponse = new
         {
             id = $"chatcmpl-{Guid.NewGuid():N}",
@@ -57,10 +63,11 @@ public sealed class OllamaChatCompatibilityHandler(string ollamaEndpoint) : Dele
                 {
                     index = 0,
                     message = new { role = "assistant", content = nativeResponse.Message.Content },
-                    finish_reason = "stop"
+                    finish_reason = nativeResponse.DoneReason == "length" ? "length" : "stop"
                 }
             },
-            usage = new { prompt_tokens = 0, completion_tokens = 0, total_tokens = 0 }
+            usage = new { prompt_tokens = nativeResponse.PromptEvalCount, completion_tokens = nativeResponse.EvalCount,
+                total_tokens = nativeResponse.PromptEvalCount + nativeResponse.EvalCount }
         };
         response.Content = new StringContent(JsonSerializer.Serialize(openAiResponse), Encoding.UTF8, "application/json");
         return response;
@@ -71,6 +78,13 @@ public sealed class OllamaChatCompatibilityHandler(string ollamaEndpoint) : Dele
         if (source[name] is { } value) destination[name] = value.DeepClone();
     }
 
-    private sealed record OllamaChatResponse(string Model, OllamaChatMessage? Message);
+    private sealed record OllamaChatResponse(string Model, OllamaChatMessage? Message,
+        [property: JsonPropertyName("done_reason")] string? DoneReason,
+        [property: JsonPropertyName("total_duration")] long TotalDuration,
+        [property: JsonPropertyName("load_duration")] long LoadDuration,
+        [property: JsonPropertyName("prompt_eval_count")] int PromptEvalCount,
+        [property: JsonPropertyName("prompt_eval_duration")] long PromptEvalDuration,
+        [property: JsonPropertyName("eval_count")] int EvalCount,
+        [property: JsonPropertyName("eval_duration")] long EvalDuration);
     private sealed record OllamaChatMessage(string Role, string Content);
 }

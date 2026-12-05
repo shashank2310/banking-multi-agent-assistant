@@ -61,12 +61,9 @@ public sealed class RetrievalAgent(
             var citedSections = GetCitedSections(query);
             if (citedSections.Length > 0)
             {
-                var citedParts = citedSections.Select(source => source[..source.LastIndexOf('.')].Replace("/section-", "/part-", StringComparison.Ordinal))
-                    .Distinct(StringComparer.Ordinal)
-                    .SelectMany(source => new[] { source, source.Replace("/part-", "/part/", StringComparison.Ordinal) }).ToArray();
-                var citedEvidence = await knowledgeRepository.SearchAsync(query, tenantId, roleList, localEmbedding,
-                    settings.EmbeddingProfile, settings.MinimumCosineSimilarity, settings.RetrievalTopK, cancellationToken, citedSections, citedParts);
-                if (citedEvidence.Count > 0) return citedEvidence;
+                return await knowledgeRepository.SearchAsync(query, tenantId, roleList, localEmbedding,
+                    settings.EmbeddingProfile, settings.MinimumCosineSimilarity, settings.RetrievalTopK, cancellationToken,
+                    citedSections, GetCitedParagraphs(query));
             }
             return await knowledgeRepository.SearchAsync(query, tenantId, roleList, localEmbedding,
                 settings.EmbeddingProfile, settings.MinimumCosineSimilarity, settings.RetrievalTopK, cancellationToken);
@@ -157,6 +154,17 @@ public sealed class RetrievalAgent(
             }
         }
         return cited.Select(number => $"https://www.ecfr.gov/current/title-12/section-{number}").ToArray();
+    }
+
+    private static IReadOnlyDictionary<string, string[]> GetCitedParagraphs(string query)
+    {
+        var matches = Regex.Matches(query,
+            @"\b12\s+CFR\s*(?:sections?\s+|§{1,2}\s*)?(?<section>[0-9]{1,4}\.[0-9]{1,4}[a-z]?)\s*(?<paragraph>\([a-z]\))(?:\s*(?:,\s*(?:and\s+)?|and\s+)(?<paragraph>\([a-z]\)))*",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        return matches.GroupBy(match => match.Groups["section"].Value.ToLowerInvariant(), StringComparer.Ordinal)
+            .ToDictionary(group => $"https://www.ecfr.gov/current/title-12/section-{group.Key}",
+                group => group.SelectMany(match => match.Groups["paragraph"].Captures)
+                    .Select(paragraph => paragraph.Value.ToLowerInvariant()).Distinct(StringComparer.Ordinal).ToArray(), StringComparer.Ordinal);
     }
 }
 
@@ -282,9 +290,10 @@ public sealed class AssistantOrchestrator(
         }
         else if (ollamaEvidenceAgent is not null)
         {
-            documents = documents.Select(OllamaEvidenceAgent.LimitExcerpt).ToArray();
+            documents = OllamaEvidenceAgent.LimitExcerpts(question, documents);
             var (finding, evidenceSteps, incomplete) = await RunSharedEvidenceAsync(
-                token => ollamaEvidenceAgent.AnalyzeAsync(question, documents, token), reportStep, cancellationToken);
+                token => ollamaEvidenceAgent.AnalyzeAsync(question, documents, token), reportStep,
+                options.Value.OllamaEvidenceTimeoutSeconds, cancellationToken);
             compliance = finding.Compliance;
             risk = finding.Risk;
             answer = finding.Answer;
@@ -373,14 +382,15 @@ public sealed class AssistantOrchestrator(
     }
 
     private static async Task<(OllamaEvidenceFinding Finding, IReadOnlyList<AgentStep> Steps, bool Incomplete)> RunSharedEvidenceAsync(
-        Func<CancellationToken, Task<OllamaEvidenceFinding>> run, Action<AgentStep>? reportStep, CancellationToken cancellationToken)
+        Func<CancellationToken, Task<OllamaEvidenceFinding>> run, Action<AgentStep>? reportStep,
+        int timeoutSeconds, CancellationToken cancellationToken)
     {
         var started = Stopwatch.GetTimestamp();
         foreach (var name in EvidenceSteps)
             reportStep?.Invoke(new(name, "Running", SharedModelCall: true));
 
         using var evidenceRun = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        evidenceRun.CancelAfter(TimeSpan.FromSeconds(25));
+        evidenceRun.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
         try
         {
             var finding = await run(evidenceRun.Token);
@@ -469,7 +479,7 @@ internal static class PromptRunner
     }
 
     public static async Task<string> RunAsync(Kernel kernel, string prompt, int maxTokens, CancellationToken cancellationToken,
-        Type? responseSchema = null)
+        Type? responseSchema = null, double? temperature = null)
     {
         var chat = kernel.Services.GetService<IChatCompletionService>();
         if (chat is null)
@@ -477,9 +487,9 @@ internal static class PromptRunner
             throw new DependencyNotConfiguredException("Configured chat model");
         }
 
-        var result = await chat.GetChatMessageContentAsync(prompt,
-            new OpenAIPromptExecutionSettings { MaxTokens = maxTokens, ResponseFormat = responseSchema },
-            cancellationToken: cancellationToken);
+        var settings = new OpenAIPromptExecutionSettings { MaxTokens = maxTokens, ResponseFormat = responseSchema };
+        if (temperature is not null) settings.Temperature = temperature.Value;
+        var result = await chat.GetChatMessageContentAsync(prompt, settings, cancellationToken: cancellationToken);
         return result.Content ?? string.Empty;
     }
 }
