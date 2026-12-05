@@ -69,7 +69,13 @@ The Development identities are for loopback demos with Entra unconfigured. The C
 
 ## Try the demo
 
-Ask “Under 12 CFR § 1.5(c), what records must a national bank keep available for examination? Cite the supporting excerpt.” Watch **Live agent activity** and check that the citation shows the requested paragraph. For a pending result, open **My requests → Open as demo reviewer**, record a decision in **Review desk**, then switch back to **Demo requester** to see the decision and rationale. [More demo questions and checks](docs/architecture.md#demo-questions)
+In Northstar’s **Knowledge desk**, ask “Under 12 CFR § 1.5(c), what records must a national bank keep available for examination? Cite the supporting excerpt.”
+
+- **Agent activity** shows each step’s status and timing while the answer is being prepared. It also identifies the shared Ollama evidence call and offers **Stop run**.
+- Click an inline citation to jump to **Source evidence**. Open the indexed excerpt to verify the wording, or follow the source link to eCFR.
+- **My requests** reopens saved answers with their recorded agent activity. The requester can read an advisory draft immediately. If it is awaiting review, use **Open as demo reviewer** to record an independent decision in **Review desk**, then switch back to **Demo requester** to see the decision.
+
+[More demo questions and checks](docs/architecture.md#demo-questions)
 
 ## Configuration
 
@@ -102,6 +108,8 @@ Use [database/schema.pgsql](database/schema.pgsql) as the controlled schema refe
 ## Dashboard, sign-in, and model connection
 
 The dashboard is served by the .NET application at `/`. MSAL is pinned in `package-lock.json` and bundled locally; the browser calls same-origin API endpoints and receives no AI/Search secrets. Its Content Security Policy permits only same-origin scripts/styles plus the Entra endpoints needed for sign-in. The Documents menu requires the `Assistant.Reviewer` role. For local-only work without Entra, the Development identity is clearly labeled; never use that bypass outside local Development.
+
+The server asks browsers to revalidate dashboard files before reusing a cached copy. After pulling UI changes, run `npm run build` from the repo root and refresh the dashboard. Restart the .NET host after changes to server configuration or code.
 
 Ollama provides agent chat through `/api/chat` and document/query embeddings through `/api/embed`. PostgreSQL stores tenant-scoped source text, chunks, and `REAL[]` vectors. Hybrid retrieval ranks candidates that pass the cosine floor using vector similarity and full-text search. After upgrading, reupload original eCFR XML to add section metadata to previously indexed documents. Reindex sources when switching embedding models. `/health/ready` checks the PostgreSQL schema and, in Ollama mode, that the configured models are installed.
 

@@ -170,7 +170,10 @@ app.UseExceptionHandler(exceptionHandler => exceptionHandler.Run(async context =
 if (app.Environment.IsDevelopment()) app.MapOpenApi();
 app.UseHttpsRedirection();
 app.UseDefaultFiles();
-app.UseStaticFiles();
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = context => context.Context.Response.Headers.CacheControl = "no-cache"
+});
 app.UseAuthentication();
 app.UseRateLimiter();
 app.UseAuthorization();

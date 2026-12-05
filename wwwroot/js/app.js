@@ -19,6 +19,7 @@ const formatDate = (date) => new Date(date).toLocaleString([], { dateStyle: "med
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
 }[char]));
+const icon = (name) => `<svg aria-hidden="true"><use href="#icon-${name}"/></svg>`;
 
 function showError(message) {
   const banner = $("error-banner");
@@ -50,9 +51,10 @@ function setBusy(isBusy) {
   const button = $("ask-button");
   button.disabled = isBusy;
   button.innerHTML = isBusy
-    ? '<span>Running agents…</span><span class="loading-dot" aria-hidden="true">•••</span>'
-    : '<span>Find an answer</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+    ? '<span>Running agents…</span><span class="loading-spinner" aria-hidden="true"></span>'
+    : `<span>Find an answer</span>${icon("arrow")}`;
   $("question-input").disabled = isBusy;
+  document.querySelectorAll(".prompt-link").forEach((prompt) => { prompt.disabled = isBusy; });
   $("demo-role").disabled = isBusy;
   $("switch-to-reviewer").disabled = isBusy;
 }
@@ -83,7 +85,7 @@ async function loadConfig() {
   } catch {
     state.config = { configured: false, message: "The application configuration could not be loaded." };
   }
-  const providerLabels = { Ollama: "Ollama · Local models", OpenAI: "OpenAI", AzureOpenAI: "Azure OpenAI" };
+  const providerLabels = { Ollama: "Ollama · Local inference", OpenAI: "OpenAI", AzureOpenAI: "Azure OpenAI" };
   $("model-label").textContent = providerLabels[state.config.aiProvider] || "Knowledge assistant";
 
   if (state.config.authMode === "development" && state.config.configured) {
@@ -180,7 +182,9 @@ async function signIn() {
 
 async function signOut() {
   state.queryController?.abort();
-  $("agent-progress").classList.add("hidden");
+  state.queryController = null;
+  setBusy(false);
+  resetActivity();
   state.accessToken = null;
   state.account = null;
   for (const id of ["answer-panel", "history-list", "review-list", "documents-list"]) $(id).replaceChildren();
@@ -298,17 +302,60 @@ const liveStepDescriptions = {
   audit: "Save the answer and its audit event in PostgreSQL."
 };
 
+const stepIcons = {
+  "query-understanding": "spark",
+  retrieval: "search",
+  compliance: "shield",
+  risk: "chart",
+  summarization: "document",
+  "review-policy": "flow",
+  audit: "book"
+};
+const stepResultIcons = {
+  Completed: "check", Recorded: "check", NoEvidence: "warning", Abstained: "warning",
+  ReviewRequired: "warning", TimedOut: "warning", Incomplete: "warning", Failed: "warning"
+};
+const activityStates = { idle: "Ready", running: "Live", complete: "Finished", saved: "Saved run", stopped: "Stopped", error: "Interrupted" };
+
 function formatDuration(elapsed) {
   if (!Number.isFinite(elapsed)) return "";
   return elapsed === 0 ? "<1 ms" : elapsed < 1000 ? `${elapsed} ms` : `${(elapsed / 1000).toFixed(1)} s`;
 }
 
 function renderLiveSteps(steps) {
-  $("live-agent-steps").innerHTML = [...steps.values()].map((step) => `<li class="live-agent-step ${esc(step.status.toLowerCase())}">
-    <div><strong>${esc(agentStepLabels[step.name])}</strong><p>${esc(liveStepDescriptions[step.name])}${step.sharedModelCall ? " · Shared Ollama call" : ""}</p></div>
-    <span class="agent-status ${esc(step.status.toLowerCase())}">${esc(agentStatusLabels[step.status])}</span>
-    <span class="live-step-time" data-live-step="${esc(step.name)}">${esc(formatDuration(step.elapsedMilliseconds))}</span>
-  </li>`).join("");
+  $("live-agent-steps").innerHTML = [...steps.values()].map((step) => {
+    const status = esc(step.status.toLowerCase());
+    const duration = step.status === "Running" ? formatDuration(Math.round(performance.now() - step.started)) : formatDuration(step.elapsedMilliseconds);
+    const description = step.sharedModelCall ? "Shared Ollama call" : liveStepDescriptions[step.name];
+    return `<li class="live-agent-step ${status}">
+      <span class="step-icon">${icon(stepResultIcons[step.status] || stepIcons[step.name] || "flow")}</span>
+      <div class="live-step-copy"><strong>${esc(agentStepLabels[step.name] || step.name)}</strong>${description ? `<p>${esc(description)}</p>` : ""}</div>
+      ${step.status !== "Waiting" ? `<div class="live-step-result"><span class="agent-status ${status}">${esc(agentStatusLabels[step.status] || step.status)}</span>
+        <span class="live-step-time" data-live-step="${esc(step.name)}">${esc(duration || (step.status === "Running" ? "0 s" : ""))}</span></div>` : ""}
+    </li>`;
+  }).join("");
+}
+
+function setActivity(runState, message, steps, elapsed = "") {
+  $("agent-progress").dataset.runState = runState;
+  $("live-agent-status").textContent = activityStates[runState];
+  $("live-agent-message").textContent = message;
+  $("live-agent-elapsed").textContent = elapsed;
+  const meter = $("live-agent-meter");
+  const finished = [...steps.values()].filter((step) => !["Waiting", "Running", "Stopped"].includes(step.status)).length;
+  meter.max = steps.size || 1;
+  meter.value = finished;
+  meter.classList.toggle("hidden", runState === "idle" || steps.size === 0);
+  $("stop-query").classList.toggle("hidden", runState !== "running");
+  renderLiveSteps(steps);
+}
+
+function pendingSteps() {
+  return new Map(Object.keys(agentStepLabels).map((name) => [name, { name, status: "Waiting" }]));
+}
+
+function resetActivity() {
+  setActivity("idle", "The steps below update as agents work.", pendingSteps());
 }
 
 async function streamAnswer(question, signal, onStep) {
@@ -396,15 +443,16 @@ function safeSourceLink(source) {
   } catch { return null; }
 }
 
-function renderCitations(citations) {
+function renderCitations(citations, linkFromAnswer = false) {
   if (!Array.isArray(citations) || citations.length === 0) return "";
   return `<section class="citation-list"><h3>Source evidence <span>${citations.length}</span></h3>${citations.map((citation) => {
     const href = safeSourceLink(citation.source);
     const title = esc(citation.title || citation.documentId || "Untitled source");
-    const titleMarkup = href ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${title}</a>` : title;
+    const titleMarkup = href ? `<a class="citation-source" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${title}${icon("diagonal")}</a>` : title;
     const version = citation.sourceVersion ? `<span title="${esc(citation.sourceVersion)}">Version ${esc(citation.sourceVersion.slice(0, 12))}</span>` : "";
     const excerpt = citation.excerpt ? `<details class="citation-excerpt"><summary>View indexed excerpt</summary><blockquote>${esc(citation.excerpt)}</blockquote>${version}</details>` : version;
-    return `<article class="citation-item"><span class="citation-ref">${esc(citation.reference)}</span><div class="citation-copy"><strong>${titleMarkup}</strong>${citation.section ? `<small>${esc(citation.section)}</small>` : ""}${excerpt}</div></article>`;
+    const anchor = linkFromAnswer ? ` id="source-${esc(citation.reference)}" tabindex="-1"` : "";
+    return `<article class="citation-item"${anchor}><span class="citation-ref">${esc(citation.reference)}</span><div class="citation-copy"><strong>${titleMarkup}</strong>${citation.section ? `<small>${esc(citation.section)}</small>` : ""}${excerpt}</div></article>`;
   }).join("")}</section>`;
 }
 
@@ -417,23 +465,25 @@ function renderAnswer(answer, fromHistory = false) {
   const topics = Array.isArray(answer.topics) ? answer.topics : [];
   const percentage = Math.max(0, Math.min(100, Math.round((Number(answer.confidenceScore) || 0) * 100)));
   const intent = esc(formatIntent(answer.intent));
-  const content = esc(answer.answer || "The assistant returned no answer.").replace(/\[(C[1-9]\d*)\]/g, '<span class="citation-mark">[$1]</span>');
+  const references = new Set((answer.citations || []).map((citation) => citation.reference));
+  const content = esc(answer.answer || "The assistant returned no answer.").replace(/\[(C[1-9]\d*)\]/g, (match, key) => references.has(key)
+    ? `<a class="citation-mark" href="#source-${key}" aria-label="View source ${key}">${match}</a>` : match);
   const topicMarkup = topics.length ? `<div class="topic-row">${topics.map((topic) => `<span class="topic-chip">${esc(topic)}</span>`).join("")}</div>` : "";
   $("answer-panel").innerHTML = `
-    <div class="answer-head"><div><h2 class="answer-title">${intent}</h2><time class="answer-meta" datetime="${esc(answer.createdAt)}">${esc(formatDate(answer.createdAt))}</time></div>${renderStatus(answer.status)}</div>
+    <div class="answer-head"><span class="feature-icon"><svg aria-hidden="true"><use href="#icon-spark"/></svg></span><div><h2 class="answer-title">Answer</h2><p class="answer-meta"><span>${intent}</span> · <time datetime="${esc(answer.createdAt)}">${esc(formatDate(answer.createdAt))}</time></p></div>${renderStatus(answer.status)}</div>
     ${fromHistory ? '<button type="button" class="text-button answer-back" data-back-to-history>← Back to my requests</button>' : ""}
     ${topicMarkup}
     <div class="answer-content">${content}</div>
     <p class="answer-advisory">Advisory only. Verify critical guidance with the source owner.</p>
     ${answer.requiresHumanReview ? `<div class="review-reason"><strong>Why review was requested</strong><p>${esc(answer.reviewReason)}</p>${answer.status === "Pending" ? '<p>Wait for an independent decision before acting on this draft.</p>' : ""}</div>` : ""}
     ${answer.reviewedAt ? `<div class="review-decision"><strong>Reviewer decision</strong><time datetime="${esc(answer.reviewedAt)}">${esc(formatDate(answer.reviewedAt))}</time>${answer.reviewRationale ? `<p>${esc(answer.reviewRationale)}</p>` : ""}</div>` : ""}
-    ${renderAgentActivity(answer, true) || `<div class="answer-bottom">${renderAssessments(answer)}</div>`}
     <div class="confidence-row"><span class="confidence-label">Evidence score</span><meter min="0" max="100" value="${percentage}" aria-label="Evidence score"></meter><strong>${percentage}%</strong></div>
     <p class="confidence-method">${esc(answer.confidenceMethod || "Evidence score is a heuristic, not a probability.")}</p>
-    ${renderCitations(answer.citations)}
+    ${renderCitations(answer.citations, true)}
+    ${renderAgentActivity(answer, false) || `<div class="answer-bottom">${renderAssessments(answer)}</div>`}
   `;
   $("answer-panel").classList.remove("hidden");
-  $("answer-panel").scrollIntoView({ behavior: "smooth", block: "start" });
+  if (state.activeView === "workspace") $("answer-panel").scrollIntoView({ block: "nearest" });
 }
 
 async function askQuestion() {
@@ -447,21 +497,18 @@ async function askQuestion() {
   const controller = new AbortController();
   state.queryController = controller;
   const started = performance.now();
-  const steps = new Map(Object.keys(agentStepLabels).map((name) => [name, { name, status: "Waiting" }]));
+  const steps = pendingSteps();
+  const elapsed = () => formatDuration(Math.round(performance.now() - started));
   $("answer-panel").classList.add("hidden");
   $("welcome-panel").classList.add("hidden");
-  $("agent-progress").classList.remove("hidden");
-  $("stop-query").classList.remove("hidden");
-  $("live-agent-message").textContent = "Connecting to the assistant…";
-  $("live-agent-elapsed").textContent = "0 s";
-  renderLiveSteps(steps);
-  $("agent-progress").scrollIntoView({ block: "nearest" });
+  setActivity("running", "Connecting to the assistant…", steps, "0 s");
+  if (window.matchMedia("(max-width: 890px)").matches) $("agent-progress").scrollIntoView({ block: "start" });
   const clock = window.setInterval(() => {
     const now = performance.now();
-    $("live-agent-elapsed").textContent = `${Math.floor((now - started) / 1000)} s`;
+    $("live-agent-elapsed").textContent = elapsed();
     $("live-agent-steps").querySelectorAll("[data-live-step]").forEach((element) => {
       const step = steps.get(element.dataset.liveStep);
-      if (step?.status === "Running") element.textContent = `${Math.floor((now - step.started) / 1000)} s`;
+      if (step?.status === "Running") element.textContent = formatDuration(Math.round(now - step.started));
     });
   }, 1000);
   setBusy(true);
@@ -469,25 +516,45 @@ async function askQuestion() {
     const answer = await streamAnswer(question, controller.signal, (step) => {
       if (!steps.has(step?.name)) return;
       steps.set(step.name, { ...step, started: performance.now() });
-      $("live-agent-message").textContent = `${agentStepLabels[step.name]} · ${agentStatusLabels[step.status]}`;
-      renderLiveSteps(steps);
+      const active = [...steps.values()].filter((item) => item.status === "Running");
+      const activity = active.length > 1 && active.every((item) => item.sharedModelCall)
+        ? "Ollama is analyzing the evidence in one shared model call."
+        : active.length > 1 ? active.map((item) => agentStepLabels[item.name]).join(" and ") + " are running."
+        : active.length === 1 ? liveStepDescriptions[active[0].name]
+        : `${agentStepLabels[step.name]} · ${agentStatusLabels[step.status] || step.status}`;
+      setActivity("running", activity, steps, elapsed());
     });
-    $("agent-progress").classList.add("hidden");
+    if (state.queryController !== controller) return;
+    const savedSteps = answer.agentRun?.steps;
+    savedSteps?.forEach((step) => steps.set(step.name, {
+      ...step,
+      elapsedMilliseconds: step.elapsedMilliseconds ?? steps.get(step.name)?.elapsedMilliseconds
+    }));
+    const outcome = steps.get("summarization")?.status;
+    const message = outcome === "TimedOut" ? "Model timed out. Retrieved excerpts are available."
+      : outcome === "Incomplete" ? "Model output was incomplete. Retrieved excerpts are available."
+      : outcome === "Skipped" ? "The search returned no authorized evidence."
+      : outcome === "Abstained" ? "The retrieved evidence was insufficient for an answer."
+      : "Answer and evidence are available.";
+    setActivity("complete", message, steps, elapsed());
     renderAnswer(answer);
-    setConnection("API ready", "");
+    if (state.config.authMode !== "development") setConnection("API ready");
   } catch (error) {
-    const message = error.name === "AbortError" ? "Run stopped." : error.message || "The request could not be completed.";
+    if (state.queryController !== controller) return;
+    const canceled = error.name === "AbortError";
+    const message = canceled ? "Run stopped. You can ask another question." : error.message || "The request could not be completed.";
     for (const step of steps.values()) {
-      if (step.status === "Running" || step.status === "Waiting") step.status = "Stopped";
+      if (step.status === "Running") step.status = canceled ? "Stopped" : "Failed";
     }
-    $("live-agent-message").textContent = message;
-    renderLiveSteps(steps);
+    setActivity(canceled ? "stopped" : "error", message, steps, elapsed());
+    $("welcome-panel").classList.remove("hidden");
     if (error.message?.includes("signed in")) setConnection("Sign in to connect", "error");
   } finally {
     window.clearInterval(clock);
-    $("stop-query").classList.add("hidden");
-    state.queryController = null;
-    setBusy(false);
+    if (state.queryController === controller) {
+      state.queryController = null;
+      setBusy(false);
+    }
   }
 }
 
@@ -507,8 +574,9 @@ function renderReviewCard(answer) {
 function renderDocument(document) {
   const source = safeSourceLink(document.sourceUri);
   const title = esc(document.title || "Untitled source");
-  const sourceMarkup = source ? `<a href="${esc(source)}" target="_blank" rel="noopener noreferrer">Open source</a>` : esc(document.sourceUri || "Uploaded file");
+  const sourceMarkup = source ? `<a href="${esc(source)}" target="_blank" rel="noopener noreferrer">Open source${icon("diagonal")}</a>` : esc(document.sourceUri || "Uploaded file");
   return `<article class="document-row" data-document-id="${esc(document.id)}">
+    <span class="feature-icon">${icon("document")}</span>
     <div class="document-main"><strong>${title}</strong><span>${sourceMarkup}</span><small>SHA-256 ${esc(document.checksum)} · Updated ${esc(new Date(document.updatedAt).toLocaleString())}</small></div>
     <span class="document-chunks">${Number(document.chunkCount) || 0} chunks</span>
     <button class="button button-outline document-delete" type="button" data-delete-document>Remove</button>
@@ -641,10 +709,17 @@ async function loadHistory() {
 }
 
 async function openRequest(button) {
+  if (state.busy) {
+    toast("Finish or stop the current run before opening a saved answer.");
+    return;
+  }
   button.disabled = true;
   try {
     const answer = await apiFetch(`/api/assistant/queries/${encodeURIComponent(button.dataset.openRequest)}`);
+    if (state.activeView !== "history" || state.busy) return;
+    const steps = new Map((answer.agentRun?.steps || []).map((step) => [step.name, step]));
     showView("workspace");
+    setActivity("saved", steps.size ? "Recorded workflow for this answer." : "This answer has no saved agent activity.", steps);
     renderAnswer(answer, true);
   } catch (error) {
     showError(error.message || "Could not open this request.");
@@ -663,7 +738,7 @@ $("question-input").addEventListener("input", (event) => {
   $("question-length").textContent = `${event.target.value.length} / 4000`;
 });
 $("question-input").addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && !event.shiftKey) {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
     askQuestion();
   }
@@ -674,7 +749,11 @@ document.querySelectorAll(".prompt-link").forEach((button) => button.addEventLis
   $("question-input").dispatchEvent(new Event("input"));
   $("question-input").focus();
 }));
-$("home-link").addEventListener("click", () => showView("workspace"));
+$("home-link").addEventListener("click", (event) => {
+  event.preventDefault();
+  showView("workspace");
+  window.scrollTo(0, 0);
+});
 $("history-refresh").addEventListener("click", loadHistory);
 $("review-refresh").addEventListener("click", () => state.account ? loadReviews() : showError("Sign in as a reviewer to open the queue."));
 $("history-list").addEventListener("click", (event) => {
@@ -702,4 +781,5 @@ $("review-list").addEventListener("click", (event) => {
   const card = button.closest("[data-query-id]");
   if (card) submitReview(card, button.dataset.review === "true");
 });
+resetActivity();
 loadConfig();

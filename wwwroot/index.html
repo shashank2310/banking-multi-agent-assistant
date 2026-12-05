@@ -3,50 +3,66 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0c2525">
+  <meta name="theme-color" content="#f6f5fb">
   <meta name="description" content="Find and verify banking guidance with the Northstar knowledge desk.">
   <title>Northstar | Banking knowledge desk</title>
-  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/css/site.css">
-  <link rel="stylesheet" href="/css/documents.css">
-  <script defer src="/js/app.bundle.js"></script>
+  <link rel="icon" href="/favicon.svg?v=northstar" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/site.css?v=northstar">
+  <link rel="stylesheet" href="/css/documents.css?v=northstar">
+  <script defer src="/js/app.bundle.js?v=northstar"></script>
 </head>
 <body>
+  <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="icon-star" viewBox="0 0 24 24"><path d="M12 2.5c1.1 5.9 3.6 8.4 9.5 9.5-5.9 1.1-8.4 3.6-9.5 9.5-1.1-5.9-3.6-8.4-9.5-9.5 5.9-1.1 8.4-3.6 9.5-9.5Z"/></symbol>
+    <symbol id="icon-spark" viewBox="0 0 24 24"><path d="M10 3 8 9l-6 2 6 2 2 6 2-6 6-2-6-2-2-6ZM19 2v6m-3-3h6m-3 11v6m-3-3h6"/></symbol>
+    <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
+    <symbol id="icon-diagonal" viewBox="0 0 24 24"><path d="M6 18 18 6M8 6h10v10"/></symbol>
+    <symbol id="icon-flow" viewBox="0 0 24 24"><path d="M6 8v8m2-10h8m-8 12h8"/><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="18" cy="18" r="2"/></symbol>
+    <symbol id="icon-bank" viewBox="0 0 24 24"><path d="m3 8 9-5 9 5v2H3zm2 5v5m5-5v5m4-5v5m5-5v5M3 21h18"/></symbol>
+    <symbol id="icon-chart" viewBox="0 0 24 24"><path d="M4 4v16h16M8 16l4-5 3 2 5-6"/></symbol>
+    <symbol id="icon-book" viewBox="0 0 24 24"><path d="M12 5c-3-2-6-2-9-1v15c3-1 6-1 9 1 3-2 6-2 9-1V4c-3-1-6-1-9 1Zm0 0v15"/></symbol>
+    <symbol id="icon-shield" viewBox="0 0 24 24"><path d="M12 3 19 6v5c0 4.5-2.8 7.7-7 10-4.2-2.3-7-5.5-7-10V6zm-3 9 2 2 4-4"/></symbol>
+    <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 4 4"/></symbol>
+    <symbol id="icon-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></symbol>
+    <symbol id="icon-document" viewBox="0 0 24 24"><path d="M6 3.5h8l4 4v13H6zm8 0v4h4M9 12h6m-6 4h6"/></symbol>
+    <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="icon-warning" viewBox="0 0 24 24"><path d="M12 7v6m0 4h.01"/><circle cx="12" cy="12" r="9"/></symbol>
+  </svg>
   <a class="skip-link" href="#main-area">Skip to content</a>
   <div class="app-shell">
     <aside class="sidebar">
       <a class="brand" id="home-link" href="#workspace-view" aria-label="Northstar home">
-        <span class="brand-mark" aria-hidden="true">✦</span>
-        <span class="brand-copy"><strong>Northstar</strong><small>Banking knowledge</small></span>
+        <span class="brand-mark"><svg aria-hidden="true"><use href="#icon-star"/></svg></span>
+        <span class="brand-copy"><strong>Northstar</strong><small>Banking Intelligence</small></span>
       </a>
       <p class="tenant-label">Workspace</p>
       <nav class="main-nav" aria-label="Primary navigation">
         <button class="nav-item active" type="button" data-view="workspace" aria-current="page">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 4 4"/></svg>
+          <svg aria-hidden="true"><use href="#icon-spark"/></svg>
           <span>Knowledge desk</span>
         </button>
         <button class="nav-item" type="button" data-view="history">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>
+          <svg aria-hidden="true"><use href="#icon-clock"/></svg>
           <span>My requests</span>
         </button>
         <button class="nav-item" type="button" data-view="reviews">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 19 6v5c0 4.5-2.8 7.7-7 10-4.2-2.3-7-5.5-7-10V6zM9 12l2 2 4-4"/></svg>
+          <svg aria-hidden="true"><use href="#icon-shield"/></svg>
           <span>Review desk</span><span id="review-count" class="count-badge hidden">0</span>
         </button>
         <button class="nav-item" type="button" data-view="documents">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h8l4 4v13H6zM14 3.5v4h4M9 12h6M9 16h6"/></svg>
+          <svg aria-hidden="true"><use href="#icon-document"/></svg>
           <span>Documents</span><span id="document-count" class="count-badge hidden">0</span>
         </button>
       </nav>
       <div class="sidebar-assurance">
-        <strong>Advisory use</strong>
-        <p>Verify critical guidance with the current source and its owner.</p>
+        <span class="assurance-icon"><svg aria-hidden="true"><use href="#icon-shield"/></svg></span>
+        <div><strong>Advisory use</strong><p>Verify critical guidance with its source and owner.</p></div>
       </div>
     </aside>
 
     <main class="main-area" id="main-area" tabindex="-1">
       <header class="topbar">
-        <strong id="topbar-title">Knowledge desk</strong>
+        <div class="breadcrumb"><span>Workspace</span><span aria-hidden="true">/</span><strong id="topbar-title">Knowledge desk</strong></div>
         <div class="topbar-actions">
           <div class="connection-state" role="status"><span id="connection-dot" class="status-dot muted"></span><span id="connection-label">Checking sign-in</span></div>
           <div id="identity-chip" class="identity-chip hidden"><span id="identity-avatar" class="avatar">?</span><span id="identity-name">Signed in</span></div>
@@ -63,45 +79,57 @@
       <section id="workspace-view" class="view" aria-labelledby="workspace-heading">
         <div class="hero-heading">
           <div class="hero-copy">
-            <span id="model-label" class="model-label">Knowledge assistant</span>
-            <h1 id="workspace-heading">Find banking guidance.</h1>
-            <p class="hero-description">Ask about banking policies and regulations. Inspect the agent workflow and sources behind each answer.</p>
+            <span class="hero-label"><svg aria-hidden="true"><use href="#icon-star"/></svg> Regulatory intelligence</span>
+            <h1 id="workspace-heading">Banking guidance,<br><em>with evidence.</em></h1>
+            <p class="hero-description">Ask about banking regulations, follow the agents as they work, and open the sources behind each answer.</p>
           </div>
-          <div class="hero-detail" aria-hidden="true"><span>✦</span></div>
         </div>
         <div id="setup-banner" class="notice-banner hidden" role="status">
           <div class="notice-symbol" aria-hidden="true">i</div>
           <div><strong>Connect your organization to get started</strong><p id="setup-message"></p></div>
         </div>
 
-        <section class="question-card" aria-labelledby="question-title">
-          <h2 id="question-title">Ask a question</h2>
-          <label class="visually-hidden" for="question-input">Question about banking guidance</label>
-          <textarea id="question-input" maxlength="4000" rows="3" placeholder="What does 12 CFR § 1.2 define as an investment security?" spellcheck="true"></textarea>
-          <div class="question-card-bottom">
-            <span class="input-hint"><kbd>Enter</kbd> to ask <span class="hint-divider">·</span> <kbd>Shift</kbd> + <kbd>Enter</kbd> for a new line</span>
-            <span id="question-length" class="char-count">0 / 4000</span>
-            <button id="ask-button" class="button button-accent" type="button">Find an answer <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
-          </div>
-        </section>
-
-        <section id="agent-progress" class="live-agent-panel hidden" aria-labelledby="live-agent-title">
-          <div class="live-agent-heading">
-            <div><h2 id="live-agent-title">Live agent activity</h2><p id="live-agent-message" role="status"></p></div>
-            <span id="live-agent-elapsed" class="live-agent-elapsed" aria-label="Elapsed time"></span>
-            <button id="stop-query" class="button button-outline button-small" type="button">Stop</button>
-          </div>
-          <ol id="live-agent-steps" class="live-agent-steps"></ol>
-        </section>
-        <section id="answer-panel" class="answer-panel hidden" aria-live="polite"></section>
-        <section id="welcome-panel" class="starter-examples" aria-labelledby="examples-heading">
-          <h2 id="examples-heading">Try the starter corpus</h2>
-          <div class="prompt-list">
-            <button class="prompt-link" type="button" data-prompt="What is an investment security under 12 CFR section 1.2?"><strong>Investment securities</strong><small>12 CFR § 1.2</small><span aria-hidden="true">↗</span></button>
-            <button class="prompt-link" type="button" data-prompt="What are the minimum capital requirements under 12 CFR section 3.10?"><strong>Capital requirements</strong><small>12 CFR § 3.10</small><span aria-hidden="true">↗</span></button>
-            <button class="prompt-link" type="button" data-prompt="What records must a national bank maintain for fiduciary activities under 12 CFR section 9.8?"><strong>Fiduciary records</strong><small>12 CFR § 9.8</small><span aria-hidden="true">↗</span></button>
-          </div>
-        </section>
+        <div class="workspace-grid">
+          <section class="question-card" aria-labelledby="question-title">
+            <div class="question-heading">
+              <span class="feature-icon"><svg aria-hidden="true"><use href="#icon-spark"/></svg></span>
+              <div><h2 id="question-title">Ask a question</h2><p>Include a regulation or section number for a more precise answer.</p></div>
+            </div>
+            <label class="visually-hidden" for="question-input">Question about banking guidance</label>
+            <textarea id="question-input" maxlength="4000" rows="3" placeholder="What does 12 CFR § 1.2 define as an investment security?" spellcheck="true"></textarea>
+            <div class="question-card-bottom">
+              <span class="input-hint"><kbd>Enter</kbd> to send</span>
+              <span id="question-length" class="char-count">0 / 4000</span>
+              <button id="ask-button" class="button button-accent" type="button"><span>Find an answer</span><svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+            </div>
+          </section>
+          <section id="agent-progress" class="live-agent-panel" aria-labelledby="live-agent-title" data-run-state="idle">
+            <div class="live-agent-heading">
+              <span class="feature-icon"><svg aria-hidden="true"><use href="#icon-flow"/></svg></span>
+              <h2 id="live-agent-title">Agent activity</h2>
+              <span id="live-agent-state" class="run-state"><span class="run-dot" aria-hidden="true"></span><span id="live-agent-status">Ready</span></span>
+            </div>
+            <div class="live-agent-summary">
+              <p id="live-agent-message" role="status">The steps below update as agents work.</p>
+              <span id="live-agent-elapsed" class="live-agent-elapsed"></span>
+            </div>
+            <progress id="live-agent-meter" class="live-agent-meter hidden" max="7" value="0" aria-label="Workflow steps finished"></progress>
+            <ol id="live-agent-steps" class="live-agent-steps"></ol>
+            <div class="live-agent-footer">
+              <span class="model-label"><svg aria-hidden="true"><use href="#icon-star"/></svg><span id="model-label">Knowledge assistant</span></span>
+              <button id="stop-query" class="button button-outline button-small hidden" type="button">Stop run</button>
+            </div>
+          </section>
+          <section id="answer-panel" class="answer-panel hidden" aria-label="Answer" aria-live="polite"></section>
+          <section id="welcome-panel" class="starter-examples" aria-labelledby="examples-heading">
+            <h2 id="examples-heading">Try an example</h2>
+            <div class="prompt-list">
+              <button class="prompt-link" type="button" data-prompt="What is an investment security under 12 CFR section 1.2?"><span class="prompt-icon"><svg aria-hidden="true"><use href="#icon-bank"/></svg></span><span class="prompt-copy"><strong>Investment securities</strong><small>12 CFR § 1.2</small></span><svg class="prompt-arrow" aria-hidden="true"><use href="#icon-diagonal"/></svg></button>
+              <button class="prompt-link" type="button" data-prompt="What are the minimum capital requirements under 12 CFR section 3.10?"><span class="prompt-icon"><svg aria-hidden="true"><use href="#icon-chart"/></svg></span><span class="prompt-copy"><strong>Capital requirements</strong><small>12 CFR § 3.10</small></span><svg class="prompt-arrow" aria-hidden="true"><use href="#icon-diagonal"/></svg></button>
+              <button class="prompt-link" type="button" data-prompt="What records must a national bank maintain for fiduciary activities under 12 CFR section 9.8?"><span class="prompt-icon"><svg aria-hidden="true"><use href="#icon-book"/></svg></span><span class="prompt-copy"><strong>Fiduciary records</strong><small>12 CFR § 9.8</small></span><svg class="prompt-arrow" aria-hidden="true"><use href="#icon-diagonal"/></svg></button>
+            </div>
+          </section>
+        </div>
       </section>
 
       <section id="history-view" class="view hidden" aria-labelledby="history-heading">
