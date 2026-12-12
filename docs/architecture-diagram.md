@@ -28,13 +28,15 @@ flowchart TB
 		API --> Orchestrator
 		Orchestrator --> Query
 		Orchestrator --> Retrieval
-		Orchestrator --> Local
-		Orchestrator --> Cloud
+		Query --> Evidence{Authorized evidence available?}
+		Retrieval --> Evidence
+		Evidence -->|Ollama| Local
+		Evidence -->|Cloud| Cloud
 		Cloud --> Compliance --> Summary
 		Cloud --> Risk --> Summary
 		Local --> Review
 		Summary --> Review --> Audit
-		Retrieval -.->|no evidence| Review
+		Evidence -.->|No evidence: abstain| Review
 	end
 
 	subgraph ServiceBoundary[Model and retrieval backends]
@@ -62,7 +64,7 @@ flowchart TB
 	Employee -->|submit or reopen an owned request| API
 	API -->|NDJSON step events and saved answer| Employee
 	Reviewer -->|pending queue / approve or reject| API
-	Audit -->|Pending when high impact, flagged,<br/>weak or absent evidence| Reviewer
+	Audit -->|Pending review| Reviewer
 
 	classDef boundary fill:#f4f4f4,stroke:#555,stroke-width:1px;
 	class UserBoundary,AppBoundary,ServiceBoundary,DataBoundary boundary;
@@ -70,10 +72,10 @@ flowchart TB
 
 ## Data flow
 
-1. Entra validates callers in shared deployments. On loopback, opted-in Development authentication offers a synthetic requester and a separate demo reviewer. The API checks the caller's app role, tenant, and ownership before reading or reviewing a record.
+1. Entra validates callers in shared deployments. On loopback, opted-in Development authentication offers a synthetic requester and a separate demo reviewer. The API checks the app role. Request history requires ownership and review requires a different requester in the same tenant.
 2. Query understanding and retrieval start concurrently. PostgreSQL is the default retrieval backend and narrows explicit Title 12 references to the named indexed sections and supported paragraphs. Azure AI Search is optional.
 3. With Ollama, one authorized-evidence call produces the compliance and risk findings and the cited draft. Cloud providers run the assessments concurrently and summarize afterward. A single supported paragraph in the local path is quoted from the indexed excerpt.
-4. Missing or insufficient evidence leads to abstention and review. The dashboard shows live progress from the NDJSON stream.
+4. Missing or insufficient evidence leads to abstention and review. High-impact intent, concern flags, weak evidence, and incomplete local analysis also trigger review. The dashboard shows live progress from the NDJSON stream.
 5. The audit agent persists the result and its event before returning the answer. A different reviewer in the same tenant can approve or reject a pending result. The requester can see the saved decision in **My requests**.
 
 ## Trust and operational notes

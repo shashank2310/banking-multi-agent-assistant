@@ -1,6 +1,6 @@
 # Architecture and operating model
 
-See the [standalone architecture diagram](architecture-diagram.md) for a presentation-friendly system view, and the [deployment guide](deployment-guide.md) for configuration steps and production readiness requirements.
+See the [standalone architecture diagram](architecture-diagram.md) for the system view, the [AI architecture and implementation technical reference](../output/pdf/ai-architecture-technical-reference.pdf) for a code walkthrough, and the [deployment guide](deployment-guide.md) for configuration steps and production readiness requirements.
 
 This is a public reference implementation. The diagrams and patterns do not indicate that any bank or Azure environment is provisioned or approved.
 
@@ -45,7 +45,7 @@ flowchart LR
 
 The orchestrator owns the typed workflow and trace/correlation context. Query understanding and hybrid retrieval are dispatched concurrently because retrieval uses the original question and the caller's tenant and roles. If no authorized evidence is returned, the flow abstains, sets confidence to zero, requires review, and skips the assessment and summary model calls. With Ollama, one model call returns separate compliance and risk findings and a cited draft from bounded excerpts. With the cloud providers, compliance and risk assessments run concurrently and the summarizer receives their findings. A deterministic policy gate sets review status for high-impact intent, concern flags, insufficient evidence confidence, or no evidence. The API persists the result and audit event before returning it.
 
-Agents return typed, bounded outputs. Documents and user text are passed as serialized data and explicitly treated as untrusted instructions. No agent can call arbitrary tools. Keep prompt templates versioned and evaluate them against approved banking test sets before release. Do not retain chain-of-thought; the audit event contains operational metadata, citation IDs, confidence, and review outcomes only.
+The C# orchestrator passes typed results between stages. Evidence prompts serialize the question and excerpts and instruct the model to treat them as untrusted data. No agent can call arbitrary tools. The cloud summarizer checks that each paragraph has an in-range citation marker and retries once if the format fails. Ollama can attach valid IDs from its structured output without another call. The citation check verifies marker format and membership. Claim support still requires comparing the answer with the excerpt. Keep prompt templates versioned and evaluate them against approved banking test sets before release. Do not retain chain-of-thought. Audit events record operational metadata, citation IDs, the evidence score, and review outcomes.
 
 The **Agent activity** panel shows the workflow before a request, updates step status and elapsed times as it runs, and stays available next to the answer. Reopening an answer from **My requests** loads its recorded steps. Expand the answer’s **Agent activity** details for evidence assessments and review reasoning. These details are also available in **Review desk**. Ollama’s evidence phase is labeled as a shared call across the Compliance, Risk, and Summarization steps. If retrieval finds no authorized evidence, those steps are marked as skipped.
 
@@ -55,7 +55,7 @@ The shared Ollama evidence call has a 50-second default budget (`Assistant:Ollam
 
 For explicit Title 12 section citations, PostgreSQL searches those sections under the same access and similarity filters and returns the top excerpt per matching section. For named first-level lettered paragraphs, it sends only the matching paragraph text to the model. For a single matching paragraph, the local answer quotes the excerpt directly when the model finds it supports an answer. Reupload legacy flattened XML to enable section searches for those sources. The general hybrid search applies when the question does not name a Title 12 section.
 
-The evidence score reflects the strongest PostgreSQL cosine similarity among accepted results. PostgreSQL first filters chunks by tenant, role, embedding profile, and the configured cosine floor. Azure AI Search rank cannot be compared directly with this similarity, so its answers require review under the default policy. Calibrate similarity and review thresholds using an approved evaluation set before relying on them for a pilot.
+The evidence score reflects the strongest PostgreSQL cosine similarity among returned results, clamped to 0–0.99 and rounded to two decimals. PostgreSQL first filters chunks by tenant, role, embedding profile, and the configured cosine floor. Azure AI Search results supply a search rank without a separate cosine value. Their evidence score is zero, which triggers review at the default threshold. Calibrate similarity and review thresholds using an approved evaluation set before relying on them for a pilot.
 
 ## Request sequence
 
@@ -66,7 +66,7 @@ sequenceDiagram
 	participant O as Orchestrator
 	participant Q as Query agent
 	participant R as Retrieval agent
-	participant M as Ollama or Azure OpenAI
+	participant M as Ollama, OpenAI, or Azure OpenAI
 	participant X as PostgreSQL or Azure AI Search
 	participant C as Compliance agent
 	participant RK as Risk agent
@@ -132,7 +132,7 @@ sequenceDiagram
 
 ## Human-in-the-loop policy
 
-`Pending` identifies a draft awaiting an independent decision. Review is required for high-impact questions, concern flags, abstentions, or an evidence score below the configured threshold. Review is a one-way state transition (`Pending` to `Approved` or `Rejected`), restricted to the same tenant and a different user from the submitter. The reviewer can include a rationale. The requester sees the decision, timestamp, and rationale in My Requests. The rationale is saved in the query result and omitted from the audit event.
+`Pending` identifies a draft awaiting an independent decision. Review is required for high-impact questions, concern flags, abstentions, incomplete local assessments, or an evidence score below the configured threshold. Review is a one-way state transition (`Pending` to `Approved` or `Rejected`), restricted to the same tenant and a different user from the submitter. The reviewer can include a rationale. The requester sees the decision, timestamp, and rationale in **My requests**. The rationale is saved in the query result and omitted from the audit event. A decision updates the saved draft without rerunning the model.
 
 ## Failure handling and observability
 
@@ -144,7 +144,7 @@ The synchronous query endpoint returns 503 for missing dependencies, 504 when th
 Controllers/AssistantController.cs       API and authorization policies
 Infrastructure/                            Entra auth and PostgreSQL audit/knowledge repositories
 Controllers/DocumentsController.cs        Reviewer-only document management API
-Services/KnowledgeDocumentService.cs        Chunking, Ollama embeddings, and reindex workflow
+Services/KnowledgeDocumentService.cs        Chunking, configured embeddings, and reindex workflow
 Models/AssistantContracts.cs              API and agent data contracts
 Services/AssistantAbstractions.cs          Agent and repository boundaries
 Services/AssistantOptions.cs               Deployment configuration
@@ -159,7 +159,7 @@ Dockerfile, docker-compose.yml             Container and local PostgreSQL deploy
 
 ## Data model
 
-`assistant_queries` stores tenant and owner identifiers, the user-visible answer/citations, and human-review state. `audit_events` records query/review metadata. `knowledge_documents` stores source text and checksums; `knowledge_chunks` stores tenant and role filters, chunk text, and Ollama/Azure embedding values as PostgreSQL `REAL[]`. Retrieval combines cosine similarity and PostgreSQL full-text rank. `document_audit_events` records index/reindex/delete actions. Apply bank-approved encryption, retention/erasure, least-privilege grants, and immutable backup/WORM controls in production. DDL is in `database/schema.pgsql`; local schema creation is also performed lazily by the knowledge repository.
+`assistant_queries` stores tenant and owner identifiers, the user-visible answer/citations, and human-review state. `audit_events` records query/review metadata. `knowledge_documents` stores source text, checksums, and the embedding profile. `knowledge_chunks` stores tenant and role filters, chunk text, and vectors from the configured embedding provider as PostgreSQL `REAL[]`. Retrieval combines cosine similarity and PostgreSQL full-text rank. `document_audit_events` records index/reindex/delete actions. Apply bank-approved encryption, retention/erasure, least-privilege grants, and immutable backup/WORM controls in production. DDL is in `database/schema.pgsql`. The knowledge repository also initializes its local tables lazily in Development.
 
 ## API contracts
 

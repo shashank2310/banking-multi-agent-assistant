@@ -12,9 +12,11 @@ Thanks for helping improve this public reference project.
 ## Validate locally
 
 ```powershell
-dotnet restore
-dotnet build Banking-Multi-Agent-Assistant.slnx --configuration Release
-dotnet test Banking-Multi-Agent-Assistant.slnx --configuration Release
+npm ci
+npm run build
+dotnet restore Banking-Multi-Agent-Assistant.slnx
+dotnet build Banking-Multi-Agent-Assistant.slnx --configuration Release --no-restore
+dotnet test Banking-Multi-Agent-Assistant.slnx --configuration Release --no-build
 ```
 
 Azure-backed behavior requires separately configured Azure services and Entra identity; do not put credentials in the change. Review the [security policy](SECURITY.md) and [deployment guide](docs/deployment-guide.md) before proposing infrastructure or identity changes.

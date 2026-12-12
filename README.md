@@ -8,6 +8,7 @@ Do not commit credentials, internal documents, customer/employee data, private e
 
 - [Standalone architecture diagram](docs/architecture-diagram.md)
 - [Architecture and sequence diagrams, agent flow, API contracts, database design, and scenarios](docs/architecture.md)
+- [AI architecture and implementation technical reference (PDF)](output/pdf/ai-architecture-technical-reference.pdf)
 - [Deployment and configuration guide](docs/deployment-guide.md)
 - [Starter corpus sources and attribution](docs/data-sources.md)
 - [Demo questions and expected workflow checks](docs/architecture.md#demo-questions)
@@ -23,7 +24,7 @@ Agent responsibilities:
 5. **Summarization** — produces an advisory summary grounded in evidence with citation markers.
 6. **Audit** — persists decision metadata, citation IDs, state transitions, and review outcomes; does not store chain-of-thought or raw questions in audit events.
 
-Query understanding and retrieval start concurrently. With Ollama, one evidence call produces the Compliance, Risk, and Summarization outputs. With a cloud provider, Compliance and Risk run concurrently before Summarization. The dashboard streams step status and timing during the run and saves the workflow with the answer. High-impact requests, concern flags, weak evidence, and abstentions require independent review. **My requests** shows the requester's saved answers and review decisions.
+Query understanding and retrieval start concurrently. With Ollama, one evidence call produces the Compliance, Risk, and Summarization outputs. With a cloud provider, Compliance and Risk run concurrently before Summarization. The dashboard streams step status and timing during the run and saves the workflow with the answer. High-impact requests, concern flags, weak evidence, abstentions, and incomplete local assessments require independent review. **My requests** shows the requester's saved answers and review decisions.
 
 ## Requirements
 
@@ -129,7 +130,7 @@ Container build (the Dockerfile builds the pinned browser bundle):
 docker build -t banking-assistant:local .
 ```
 
-CI is defined in `.github/workflows/ci.yml`; it restores, builds, tests, reports vulnerable dependencies, and builds the container. Pin GitHub Actions to organization-approved commit SHAs before production use.
+CI is defined in `.github/workflows/ci.yml`; it restores, builds, tests, reports vulnerable dependencies, and builds the container. Push runs target `main`. The workflow also declares pull request and manual triggers. Pin GitHub Actions to organization-approved commit SHAs before production use.
 
 ## What is still pending
 

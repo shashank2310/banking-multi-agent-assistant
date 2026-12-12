@@ -4,13 +4,13 @@ This guide configures the sample; it does not provision Azure resources. Choose 
 
 ## 1. Prerequisites
 
-- .NET 10 SDK for local development; Docker and Docker Compose for the local PostgreSQL/container example.
+- .NET 10 SDK and Node.js 22+ for the host app and dashboard build. Docker and Docker Compose provide the local PostgreSQL/container example.
 - An Entra tenant and API registration for shared or deployed access. The workstation demo can use synthetic identities.
 - Ollama for local chat and embeddings, or the OpenAI or Azure OpenAI settings for the selected provider.
 - PostgreSQL database for local hybrid retrieval and audit state.
 - Azure AI Search service/index only if selecting the optional `AzureAISearch` retrieval provider.
 
-Model/deployment names are intentionally not hardcoded. Select models and regional deployments that are approved, available, fit your data residency rules, and match the embedding-vector dimensions configured in the Search index.
+The host and Compose examples ship with configurable Ollama defaults. Cloud model and deployment names must be supplied when those providers are selected. Select deployments that are approved, available, fit your data residency rules, and match the embedding-vector dimensions configured in the Search index.
 
 ## 2. Configure Microsoft Entra ID
 
@@ -58,7 +58,7 @@ For the host app, `Assistant:OllamaEndpoint` defaults to `http://localhost:11434
 
 Ollama is used for chat and document/query embeddings. `nomic-embed-text` produces 768-dimensional vectors in the default configuration. PostgreSQL stores vectors in `REAL[]`; changing the embedding model requires reindexing all sources. When using Azure AI Search, configure its vector field to the model's dimensions and use the same model for ingestion and queries.
 
-For slow runs, check **Live agent activity** to identify the waiting step. Native Ollama completion logs show load time, prompt processing and generation times, token counts, and finish reason. The evidence roles share one call on Ollama. Use `ollama ps` to inspect model placement and `/health/ready` to confirm the selected dependencies are reachable. Readiness does not measure inference latency.
+For slow runs, check **Agent activity** to identify the waiting step. Native Ollama completion logs show load time, prompt processing and generation times, token counts, and finish reason. The evidence roles share one call on Ollama. Use `ollama ps` to inspect model placement and `/health/ready` to check PostgreSQL and the installed Ollama models. Verify inference latency and cloud dependencies with a separate smoke test.
 
 To switch to Azure OpenAI, set `Assistant:AiProvider` to `AzureOpenAI` and configure the endpoint and deployments. To switch retrieval independently, set `Assistant:RetrievalProvider` to `AzureAISearch` and configure the Search endpoint, index, vector field, and ACL fields. `DefaultAzureCredential` authenticates Azure calls; no Azure API key is required or checked in.
 
