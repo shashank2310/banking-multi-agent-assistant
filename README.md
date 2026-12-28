@@ -9,6 +9,7 @@ Do not commit credentials, internal documents, customer/employee data, private e
 - [Standalone architecture diagram](docs/architecture-diagram.md)
 - [Architecture and sequence diagrams, agent flow, API contracts, database design, and scenarios](docs/architecture.md)
 - [AI architecture and implementation technical reference (PDF)](output/pdf/ai-architecture-technical-reference.pdf)
+- [YouTube demo](https://youtu.be/CX0KXL-HmrU)
 - [Deployment and configuration guide](docs/deployment-guide.md)
 - [Starter corpus sources and attribution](docs/data-sources.md)
 - [Demo questions and expected workflow checks](docs/architecture.md#demo-questions)
@@ -69,6 +70,8 @@ Model deployment names are configuration values: select deployments approved by 
 The Development identities are for loopback demos with Entra unconfigured. The Compose API runs in Production mode and requires Entra for protected endpoints. Supply workload identity for any Azure services in its deployment environment.
 
 ## Try the demo
+
+Watch the [YouTube demo](https://youtu.be/CX0KXL-HmrU) for a guided walkthrough of the dashboard, grounded retrieval, agent activity, citations, abstention, and independent review.
 
 In Northstar’s **Knowledge desk**, ask “Under 12 CFR § 1.5(c), what records must a national bank keep available for examination? Cite the supporting excerpt.”
 
